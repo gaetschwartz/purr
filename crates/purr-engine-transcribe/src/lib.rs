@@ -1,15 +1,15 @@
 //! transcribe.cpp, through its Rust bindings, as a Purr speech recognition engine.
 //!
 //! [`engine::TranscribeEngine`] is the whole surface the pipeline needs. It runs the models
-//! transcribe.cpp supports, such as NVIDIA Parakeet and Qwen3-ASR, on the processor or on a GPU,
-//! on transcribe.cpp's own ggml, which is kept separate from the ggml that whisper.cpp links
-//! statically.
+//! transcribe.cpp supports, such as Whisper, NVIDIA Parakeet and Qwen3-ASR, on the processor or
+//! on a GPU.
 
 mod build_info;
 mod decoder;
 mod devices;
 pub mod engine;
 mod error;
+mod family;
 mod languages;
 mod logging;
 mod placement;

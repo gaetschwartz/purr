@@ -49,7 +49,7 @@ pub enum LoggingError {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TerminalLogs {
     Off,
-    /// Info and above from this program and `purr-core`, whisper and ggml included
+    /// Info and above from this program, its engines and ggml included
     Verbose,
     /// Everything, narrowed by `RUST_LOG` when it is set
     Everything,
@@ -77,9 +77,13 @@ fn shown_when_verbose(metadata: &Metadata<'_>) -> bool {
     let target = metadata.target();
     *metadata.level() <= Level::INFO
         && target != FATAL_TARGET
-        && [APP_NAME, purr_core::PKG_NAME, purr_engine_whisper::PKG_NAME]
-            .iter()
-            .any(|prefix| target.starts_with(prefix))
+        && [
+            APP_NAME,
+            purr_core::PKG_NAME,
+            purr_engine_transcribe::PKG_NAME,
+        ]
+        .iter()
+        .any(|prefix| target.starts_with(prefix))
 }
 
 fn terminal_layer<W>(
@@ -299,7 +303,7 @@ mod tests {
             },
             || {
                 tracing::info!(target: "purr", "app");
-                tracing::info!(target: "purr-engine-whisper::logging::trampoline::ggml", "ggml");
+                tracing::info!(target: "purr_engine_transcribe::native", "ggml");
                 tracing::info!(target: "hyper", "dependency");
                 tracing::error!(target: FATAL_TARGET, "fatal");
             },

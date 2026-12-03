@@ -172,12 +172,12 @@ mod tests {
     }
 
     #[test]
-    fn a_ggml_file_runs_on_whisper_cpp_and_a_gguf_file_on_transcribe_cpp() {
+    fn a_ggml_file_and_a_gguf_file_run_on_transcribe_cpp() {
         let directory = tempfile::tempdir().unwrap();
         let file = directory.path().join("model.bin");
         std::fs::write(&file, b"lmgg").unwrap();
         for (format, engine) in [
-            (ModelFormat::GgmlBin, EngineId::WhisperCpp),
+            (ModelFormat::GgmlBin, EngineId::TranscribeCpp),
             (ModelFormat::Gguf, EngineId::TranscribeCpp),
         ] {
             let (settings, id) = settings_with(file.clone(), format);

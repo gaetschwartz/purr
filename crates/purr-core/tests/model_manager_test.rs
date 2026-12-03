@@ -55,7 +55,7 @@ async fn absent_file_is_missing() -> Result<(), Box<dyn Error>> {
     );
     assert_eq!(
         fx.manager
-            .find_first_available_model(&[EngineId::WhisperCpp])
+            .find_first_available_model(&[EngineId::TranscribeCpp])
             .await?,
         None
     );
@@ -82,7 +82,7 @@ async fn file_with_the_manifest_size_counts_as_downloaded_and_verifies()
     );
     assert_eq!(
         fx.manager
-            .find_first_available_model(&[EngineId::WhisperCpp])
+            .find_first_available_model(&[EngineId::TranscribeCpp])
             .await?,
         Some(path)
     );
@@ -105,7 +105,7 @@ async fn file_with_the_wrong_size_is_not_downloaded() -> Result<(), Box<dyn Erro
     assert!(!fx.manager.is_model_downloaded(model).await?);
     assert_eq!(
         fx.manager
-            .find_first_available_model(&[EngineId::WhisperCpp])
+            .find_first_available_model(&[EngineId::TranscribeCpp])
             .await?,
         None
     );
@@ -255,7 +255,7 @@ async fn the_voice_activity_model_is_not_one_of_the_models() -> Result<(), Box<d
     );
     assert_eq!(
         fx.manager
-            .find_first_available_model(&[EngineId::WhisperCpp])
+            .find_first_available_model(&[EngineId::TranscribeCpp])
             .await?,
         None
     );
@@ -304,18 +304,18 @@ async fn a_downloaded_model_is_skipped_when_its_engine_is_not_built() -> Result<
 
     assert_eq!(
         fx.manager
-            .find_first_available_model(&[EngineId::WhisperCpp])
+            .find_first_available_model(&[EngineId::Browser])
             .await?,
         None
     );
     assert_eq!(
         fx.manager
-            .find_first_available_model(&[EngineId::WhisperCpp, EngineId::TranscribeCpp])
+            .find_first_available_model(&[EngineId::Browser, EngineId::TranscribeCpp])
             .await?,
         Some(path)
     );
     assert!(matches!(
-        fx.manager.find_default_model(&[EngineId::WhisperCpp]).await,
+        fx.manager.find_default_model(&[EngineId::Browser]).await,
         Err(purr_core::Error::Configuration {
             source: ConfigurationError::NoModelFound
         })
@@ -341,7 +341,7 @@ async fn a_file_outside_the_catalog_is_run_by_the_engine_for_its_format()
     );
     assert_eq!(
         fx.manager.reference(ggml).await?.engine,
-        EngineId::WhisperCpp
+        EngineId::TranscribeCpp
     );
     assert!(matches!(
         fx.manager.reference(neither).await,

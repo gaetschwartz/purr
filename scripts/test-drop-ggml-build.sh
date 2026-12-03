@@ -10,25 +10,18 @@ failures=0
 make() { mkdir -p "$(dirname "$1")" && echo data > "$1"; }
 
 for profile in release r x86_64-unknown-linux-gnu/release; do
-  make "$target/$profile/build/whisper-rs-sys-aaaa/out/build/libggml.a"
-  make "$target/$profile/build/whisper-rs-sys-aaaa/output"
-  make "$target/$profile/build/whisper-rs-sys-bbbb/build_script_build"
-  make "$target/$profile/.fingerprint/whisper-rs-sys-aaaa/run-build-script-build-script-build"
-  make "$target/$profile/.fingerprint/whisper-rs-sys-bbbb/build-script-build-script-build"
-  make "$target/$profile/.fingerprint/whisper-rs-sys-cccc/lib-whisper_rs_sys"
-  make "$target/$profile/build/whisper-rs-0000/output"
-  make "$target/$profile/.fingerprint/whisper-rs-0000/lib-whisper_rs"
-  make "$target/$profile/build/ring-1111/output"
-  make "$target/$profile/build/transcribe-cpp-sys-ffff/out/build/libtranscribe.a"
-  make "$target/$profile/build/transcribe-cpp-sys-ffff/output"
-  make "$target/$profile/.fingerprint/transcribe-cpp-sys-ffff/run-build-script-build-script-build"
-  make "$target/$profile/.fingerprint/transcribe-cpp-sys-9999/lib-transcribe_cpp_sys"
+  make "$target/$profile/build/transcribe-cpp-sys-aaaa/out/build/libtranscribe.a"
+  make "$target/$profile/build/transcribe-cpp-sys-aaaa/output"
+  make "$target/$profile/build/transcribe-cpp-sys-bbbb/build_script_build"
+  make "$target/$profile/.fingerprint/transcribe-cpp-sys-aaaa/run-build-script-build-script-build"
+  make "$target/$profile/.fingerprint/transcribe-cpp-sys-bbbb/build-script-build-script-build"
+  make "$target/$profile/.fingerprint/transcribe-cpp-sys-cccc/lib-transcribe_cpp_sys"
   make "$target/$profile/build/transcribe-cpp-0000/output"
   make "$target/$profile/.fingerprint/transcribe-cpp-0000/lib-transcribe_cpp"
-  make "$target/$profile/deps/libtranscribe_cpp_sys-9999.rlib"
-  make "$target/$profile/deps/libwhisper_rs_sys-cccc.rlib"
+  make "$target/$profile/build/ring-1111/output"
+  make "$target/$profile/deps/libtranscribe_cpp_sys-cccc.rlib"
 done
-make "$target/release/build/whisper-rs-sys-dddd/out/whisper-rs-sys-eeee/file"
+make "$target/release/build/transcribe-cpp-sys-dddd/out/transcribe-cpp-sys-eeee/file"
 
 check() {
   if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: got [$2] want [$3]"; failures=$((failures + 1)); fi
@@ -37,16 +30,16 @@ check() {
 output="$("$here/drop-ggml-build.sh" "$target")"
 echo "$output" | sed 's/^/     /'
 
-left="$(cd "$target" && find . -type d \( -name 'whisper-rs-sys-*' -o -name 'transcribe-cpp-sys-*' \) | wc -l | tr -d ' ')"
-check "every whisper-rs-sys and transcribe-cpp-sys build and fingerprint directory is gone" "$left" "0"
+left="$(cd "$target" && find . -type d -name 'transcribe-cpp-sys-*' | wc -l | tr -d ' ')"
+check "every transcribe-cpp-sys build and fingerprint directory is gone" "$left" "0"
 
-kept="$(cd "$target" && find . -type f | grep -c -E 'whisper-rs-0000|ring-1111|libwhisper_rs_sys-cccc|transcribe-cpp-0000|libtranscribe_cpp_sys-9999' | tr -d ' ')"
-check "other crates and the compiled rlibs stay" "$kept" "21"
+kept="$(cd "$target" && find . -type f | grep -c -E 'transcribe-cpp-0000|ring-1111|libtranscribe_cpp_sys-cccc' | tr -d ' ')"
+check "other crates and the compiled rlibs stay" "$kept" "12"
 
-case "$output" in *"removed 25 directories"*) echo "ok   the summary counts the directories" ;; *) echo "FAIL summary: $output"; failures=$((failures + 1)) ;; esac
+case "$output" in *"removed 16 directories"*) echo "ok   the summary counts the directories" ;; *) echo "FAIL summary: $output"; failures=$((failures + 1)) ;; esac
 
 output="$("$here/drop-ggml-build.sh" "$target")"
-case "$output" in *"no whisper-rs-sys"*) echo "ok   a second run finds nothing" ;; *) echo "FAIL second run: $output"; failures=$((failures + 1)) ;; esac
+case "$output" in *"no transcribe-cpp-sys"*) echo "ok   a second run finds nothing" ;; *) echo "FAIL second run: $output"; failures=$((failures + 1)) ;; esac
 
 status=0
 "$here/drop-ggml-build.sh" "$work/missing" > /dev/null 2>&1 || status=$?

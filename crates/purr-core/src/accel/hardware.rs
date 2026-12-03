@@ -133,23 +133,29 @@ fn rank(reason: &UnavailableReason) -> u8 {
     }
 }
 
-/// Whether `backend` can run on any loaded engine; when none can, the most telling reason.
+/// Whether `backend` can run on any loaded engine; when none can, the most telling reason. With no
+/// engine loaded, the reason comes from what the engines were built with.
 pub fn backend_status(
     backend: AccelBackend,
     reports: &[EngineReport],
 ) -> Result<(), UnavailableReason> {
+    let any_loaded = reports.iter().any(EngineReport::is_loaded);
     let mut worst: Option<UnavailableReason> = None;
-    for report in reports.iter().filter(|report| report.is_loaded()) {
-        match report.backend_status(backend) {
-            Ok(()) => return Ok(()),
-            Err(reason) => {
-                if worst
-                    .as_ref()
-                    .is_none_or(|known| rank(&reason) < rank(known))
-                {
-                    worst = Some(reason);
-                }
-            }
+    for report in reports
+        .iter()
+        .filter(|report| report.is_loaded() || !any_loaded)
+    {
+        let reason = match report.backend_status(backend) {
+            Ok(()) if report.is_loaded() => return Ok(()),
+            // the processor needs no listed device, but an engine that is not loaded runs nothing
+            Ok(()) => UnavailableReason::NoDevice,
+            Err(reason) => reason,
+        };
+        if worst
+            .as_ref()
+            .is_none_or(|known| rank(&reason) < rank(known))
+        {
+            worst = Some(reason);
         }
     }
     Err(worst.unwrap_or(UnavailableReason::NotBuilt))
@@ -165,7 +171,7 @@ mod tests {
     use AccelBackend::{Cpu, Cuda, Vulkan};
     use purr_common::accel::{EngineAvailability, EngineUnavailable, LoadedEngine};
 
-    const WHISPER: EngineId = EngineId::WhisperCpp;
+    const OTHER: EngineId = EngineId::Browser;
     const TRANSCRIBE: EngineId = EngineId::TranscribeCpp;
 
     fn loaded(
@@ -189,8 +195,8 @@ mod tests {
 
     #[test]
     fn the_same_gpu_listed_by_two_engines_is_one_device_seen_by_both() {
-        let whisper = loaded(
-            WHISPER,
+        let other = loaded(
+            OTHER,
             vec![
                 with_pci(device(0, "RTX", Vulkan, DeviceType::Gpu), "0000:01:00.0"),
                 device(1, "Processor", Cpu, DeviceType::Cpu),
@@ -205,15 +211,15 @@ mod tests {
             ],
             &[Vulkan, Cpu],
         );
-        let merged = merge(&[whisper, transcribe]);
+        let merged = merge(&[other, transcribe]);
         assert_eq!(
             merged
                 .iter()
                 .map(|d| (d.backend, engines_of(d)))
                 .collect::<Vec<_>>(),
             [
-                (Vulkan, vec![WHISPER, TRANSCRIBE]),
-                (Cpu, vec![WHISPER, TRANSCRIBE])
+                (Vulkan, vec![OTHER, TRANSCRIBE]),
+                (Cpu, vec![OTHER, TRANSCRIBE])
             ]
         );
         assert_eq!(
@@ -226,8 +232,8 @@ mod tests {
 
     #[test]
     fn a_device_one_engine_lacks_is_seen_by_the_other_alone() {
-        let whisper = loaded(
-            WHISPER,
+        let other = loaded(
+            OTHER,
             vec![
                 device(0, "RTX", Cuda, DeviceType::Gpu),
                 device(1, "Processor", Cpu, DeviceType::Cpu),
@@ -239,20 +245,20 @@ mod tests {
             vec![device(0, "Processor", Cpu, DeviceType::Cpu)],
             &[Cpu],
         );
-        let merged = merge(&[whisper, transcribe]);
+        let merged = merge(&[other, transcribe]);
         assert_eq!(
             merged
                 .iter()
                 .map(|d| (d.backend, engines_of(d)))
                 .collect::<Vec<_>>(),
-            [(Cuda, vec![WHISPER]), (Cpu, vec![WHISPER, TRANSCRIBE])]
+            [(Cuda, vec![OTHER]), (Cpu, vec![OTHER, TRANSCRIBE])]
         );
     }
 
     #[test]
     fn the_processor_is_one_device_whatever_each_engine_calls_it() {
-        let whisper = loaded(
-            WHISPER,
+        let other = loaded(
+            OTHER,
             vec![device(0, "AMD Ryzen 9 7950X", Cpu, DeviceType::Cpu)],
             &[Cpu],
         );
@@ -261,7 +267,7 @@ mod tests {
             vec![device(0, "CPU", Cpu, DeviceType::Cpu)],
             &[Cpu],
         );
-        let merged = merge(&[whisper, transcribe]);
+        let merged = merge(&[other, transcribe]);
         assert_eq!(merged.len(), 1);
         assert_eq!(
             merged.first().map(|d| d.key.clone()),
@@ -276,8 +282,8 @@ mod tests {
     #[test]
     fn identical_cards_pair_by_pci_id_when_the_engines_order_them_differently() {
         let card = |id, pci| with_pci(device(id, "Same Card", Vulkan, DeviceType::Gpu), pci);
-        let whisper = loaded(
-            WHISPER,
+        let other = loaded(
+            OTHER,
             vec![card(0, "0000:01:00.0"), card(1, "0000:02:00.0")],
             &[Vulkan],
         );
@@ -286,7 +292,7 @@ mod tests {
             vec![card(0, "0000:02:00.0"), card(1, "0000:01:00.0")],
             &[Vulkan],
         );
-        let merged = merge(&[whisper, transcribe]);
+        let merged = merge(&[other, transcribe]);
         assert_eq!(
             merged
                 .iter()
@@ -303,8 +309,8 @@ mod tests {
 
     #[test]
     fn merged_keys_stay_unique_when_a_pci_id_splits_equal_keys() {
-        let whisper = loaded(
-            WHISPER,
+        let other = loaded(
+            OTHER,
             vec![with_pci(
                 device(0, "Same Card", Vulkan, DeviceType::Gpu),
                 "0000:01:00.0",
@@ -319,33 +325,33 @@ mod tests {
             )],
             &[Vulkan],
         );
-        let merged = merge(&[whisper, transcribe]);
+        let merged = merge(&[other, transcribe]);
         assert_eq!(
             merged.iter().map(|d| d.key.occurrence).collect::<Vec<_>>(),
             [0, 1]
         );
         assert_eq!(
             merged.iter().map(engines_of).collect::<Vec<_>>(),
-            [vec![WHISPER], vec![TRANSCRIBE]]
+            [vec![OTHER], vec![TRANSCRIBE]]
         );
     }
 
     #[test]
     fn a_device_without_a_pci_id_pairs_by_name_and_position() {
         let igpu = |id| device(id, "Radeon", Vulkan, DeviceType::Igpu);
-        let whisper = loaded(WHISPER, vec![igpu(0), igpu(1)], &[Vulkan]);
+        let other = loaded(OTHER, vec![igpu(0), igpu(1)], &[Vulkan]);
         let transcribe = loaded(TRANSCRIBE, vec![igpu(0)], &[Vulkan]);
-        let merged = merge(&[whisper, transcribe]);
+        let merged = merge(&[other, transcribe]);
         assert_eq!(
             merged.iter().map(engines_of).collect::<Vec<_>>(),
-            [vec![WHISPER, TRANSCRIBE], vec![WHISPER]]
+            [vec![OTHER, TRANSCRIBE], vec![OTHER]]
         );
     }
 
     #[test]
     fn a_device_known_to_one_pci_id_only_pairs_by_position() {
-        let whisper = loaded(
-            WHISPER,
+        let other = loaded(
+            OTHER,
             vec![with_pci(
                 device(0, "Radeon", Vulkan, DeviceType::Igpu),
                 "0000:00:02.0",
@@ -357,13 +363,13 @@ mod tests {
             vec![device(0, "Radeon", Vulkan, DeviceType::Igpu)],
             &[Vulkan],
         );
-        assert_eq!(merge(&[whisper, transcribe]).len(), 1);
+        assert_eq!(merge(&[other, transcribe]).len(), 1);
     }
 
     #[test]
     fn an_engine_that_is_not_loaded_contributes_no_device() {
-        let whisper = loaded(
-            WHISPER,
+        let other = loaded(
+            OTHER,
             vec![device(0, "Processor", Cpu, DeviceType::Cpu)],
             &[Cpu],
         );
@@ -374,17 +380,17 @@ mod tests {
             }),
             inventory(vec![device(0, "Processor", Cpu, DeviceType::Cpu)], &[Cpu]),
         );
-        let merged = merge(&[whisper, transcribe]);
+        let merged = merge(&[other, transcribe]);
         assert_eq!(
             merged.iter().map(engines_of).collect::<Vec<_>>(),
-            [vec![WHISPER]]
+            [vec![OTHER]]
         );
     }
 
     #[test]
     fn devices_of_a_later_engine_go_after_the_ones_of_better_backends_only() {
-        let whisper = loaded(
-            WHISPER,
+        let other = loaded(
+            OTHER,
             vec![
                 device(0, "RTX", Cuda, DeviceType::Gpu),
                 device(1, "Processor", Cpu, DeviceType::Cpu),
@@ -400,7 +406,7 @@ mod tests {
             &[Vulkan, Cpu],
         );
         assert_eq!(
-            merge(&[whisper, transcribe])
+            merge(&[other, transcribe])
                 .iter()
                 .map(|d| d.backend)
                 .collect::<Vec<_>>(),
@@ -410,18 +416,38 @@ mod tests {
 
     #[test]
     fn a_backend_runs_when_any_loaded_engine_runs_it() {
-        let whisper = loaded(WHISPER, vec![], &[Vulkan, Cpu]);
+        let other = loaded(OTHER, vec![], &[Vulkan, Cpu]);
         let transcribe = loaded(
             TRANSCRIBE,
             vec![device(0, "Radeon", Vulkan, DeviceType::Igpu)],
             &[Vulkan],
         );
-        assert_eq!(backend_status(Vulkan, &[whisper, transcribe]), Ok(()));
+        assert_eq!(backend_status(Vulkan, &[other, transcribe]), Ok(()));
+    }
+
+    #[test]
+    fn an_engine_that_cannot_load_still_says_what_it_was_built_with() {
+        let unloadable = EngineReport::new(
+            TRANSCRIBE,
+            EngineAvailability::Unavailable(EngineUnavailable::LibraryMissing {
+                library: "transcribe.dll".to_owned(),
+                searched: Vec::new(),
+            }),
+            inventory(vec![], &[Cpu]),
+        );
+        assert_eq!(
+            backend_status(Cpu, std::slice::from_ref(&unloadable)),
+            Err(UnavailableReason::NoDevice)
+        );
+        assert_eq!(
+            backend_status(Cuda, &[unloadable]),
+            Err(UnavailableReason::NotBuilt)
+        );
     }
 
     #[test]
     fn the_most_telling_reason_wins_when_no_engine_runs_a_backend() {
-        let built = loaded(WHISPER, vec![], &[Cuda]);
+        let built = loaded(OTHER, vec![], &[Cuda]);
         let not_built = loaded(TRANSCRIBE, vec![], &[Cpu]);
         assert_eq!(
             backend_status(Cuda, &[not_built, built]),

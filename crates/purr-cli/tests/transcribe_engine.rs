@@ -1,9 +1,9 @@
-//! `purr sys` lists the transcribe.cpp engine when the binary is built with it.
+//! `purr sys` lists the transcribe.cpp engine.
 //!
 //! The staged libraries sit next to the binary on Windows; Linux and macOS binaries need the
 //! library path set up, which the packaging steps do.
 
-#![cfg(all(feature = "transcribe", windows))]
+#![cfg(windows)]
 
 use assert_cmd::Command;
 use serde_json::Value;
@@ -45,5 +45,5 @@ fn sys_json_lists_the_transcribe_engine_with_its_devices() {
         .iter()
         .map(|sighting| sighting["engine"].as_str().unwrap())
         .collect();
-    assert_eq!(engines_of_cpu, ["whisper-cpp", "transcribe-cpp"]);
+    assert_eq!(engines_of_cpu, ["transcribe-cpp"]);
 }

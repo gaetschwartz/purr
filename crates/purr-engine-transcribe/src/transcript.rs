@@ -7,23 +7,23 @@ use purr_core::engine::{
 };
 use transcribe_cpp::{Segment, TimestampKind, Token, Transcript};
 
-use crate::error::TranscribeEngineError;
+use crate::{error::TranscribeEngineError, languages::ModelLanguages};
 
 const SAMPLES_PER_MILLISECOND: i64 = 16;
 
-/// What `transcript` recognised, with the language the library reports when `report_language`.
+/// What `transcript` recognised, with its language when the run was to `detect` it among the
+/// model's languages.
 ///
 /// A model that times its words gives long segments for the pipeline to split from the word
 /// times; one that gives no word times gives segments as it means them, with spans when it
 /// times them and without when it does not.
 pub fn hypothesis(
     transcript: &Transcript,
-    report_language: bool,
+    detect: Option<&ModelLanguages>,
 ) -> Result<Hypothesis, TranscribeEngineError> {
-    let language = if report_language {
-        estimate(transcript.language.as_deref())?
-    } else {
-        None
+    let language = match detect {
+        Some(languages) => estimate(transcript.language.as_deref(), languages)?,
+        None => None,
     };
     let segments = transcript
         .segments
@@ -45,19 +45,25 @@ fn segmentation(kind: TimestampKind) -> Segmentation {
     }
 }
 
-fn estimate(code: Option<&str>) -> Result<Option<LanguageEstimate>, TranscribeEngineError> {
-    code.map(|code| {
-        LanguageTag::parse(code)
-            .map(|tag| LanguageEstimate {
-                tag,
-                confidence: None,
-            })
-            .map_err(|source| TranscribeEngineError::LanguageCode {
+/// The language the library names, else the model's own when it transcribes only one: such a
+/// model runs no detection.
+fn estimate(
+    code: Option<&str>,
+    languages: &ModelLanguages,
+) -> Result<Option<LanguageEstimate>, TranscribeEngineError> {
+    let tag = match code {
+        Some(code) => Some(LanguageTag::parse(code).map_err(|source| {
+            TranscribeEngineError::LanguageCode {
                 code: code.to_owned(),
                 source,
-            })
-    })
-    .transpose()
+            }
+        })?),
+        None => languages.support().single().cloned(),
+    };
+    Ok(tag.map(|tag| LanguageEstimate {
+        tag,
+        confidence: None,
+    }))
 }
 
 fn purr_segment(
@@ -194,7 +200,7 @@ mod tests {
 
     #[test]
     fn words_keep_the_spaces_their_tokens_carry_with_times_in_centiseconds() {
-        let segment = only_segment(hypothesis(&so_my_friend(), false).unwrap());
+        let segment = only_segment(hypothesis(&so_my_friend(), None).unwrap());
         assert_eq!(segment.text, "So, my friend");
         assert_eq!(
             segment.span,
@@ -220,7 +226,7 @@ mod tests {
 
     #[test]
     fn a_word_scores_as_its_least_certain_token() {
-        let segment = only_segment(hypothesis(&so_my_friend(), false).unwrap());
+        let segment = only_segment(hypothesis(&so_my_friend(), None).unwrap());
         let scores: Vec<_> = segment.words.iter().map(|word| word.score).collect();
         assert_eq!(scores, [Some(128), Some(255), Some(51)]);
     }
@@ -235,7 +241,7 @@ mod tests {
             token(" fri", f32::NAN),
             token("end", f32::NAN),
         ];
-        let segment = only_segment(hypothesis(&transcript, false).unwrap());
+        let segment = only_segment(hypothesis(&transcript, None).unwrap());
         let scores: Vec<_> = segment.words.iter().map(|word| word.score).collect();
         assert_eq!(scores, [None, Some(230), None]);
     }
@@ -244,7 +250,7 @@ mod tests {
     fn words_without_tokens_are_separated_by_spaces() {
         let mut transcript = so_my_friend();
         transcript.tokens.clear();
-        let segment = only_segment(hypothesis(&transcript, false).unwrap());
+        let segment = only_segment(hypothesis(&transcript, None).unwrap());
         assert_eq!(segment.text, "So, my friend");
         assert_eq!(segment.words.len(), 3);
         assert_eq!(segment.words[0].score, None);
@@ -256,7 +262,7 @@ mod tests {
             segments: vec![segment(0, 0, 0, 0, "  Hello  ")],
             ..Transcript::default()
         };
-        let segment = only_segment(hypothesis(&transcript, false).unwrap());
+        let segment = only_segment(hypothesis(&transcript, None).unwrap());
         assert_eq!(segment.text, "Hello");
         assert_eq!(segment.span, None);
         assert_eq!(segment.words, Vec::new());
@@ -266,7 +272,7 @@ mod tests {
     fn words_outside_the_transcript_are_not_invented() {
         let mut transcript = so_my_friend();
         transcript.segments = vec![segment(2, 5, 0, 100, "friend")];
-        let segment = only_segment(hypothesis(&transcript, false).unwrap());
+        let segment = only_segment(hypothesis(&transcript, None).unwrap());
         assert_eq!(segment.words, Vec::new());
         assert_eq!(segment.text, "friend");
     }
@@ -278,7 +284,7 @@ mod tests {
             ..Transcript::default()
         };
         assert_eq!(
-            hypothesis(&silence, true).unwrap(),
+            hypothesis(&silence, None).unwrap(),
             Hypothesis::empty(Segmentation::Synthesize)
         );
     }
@@ -297,7 +303,7 @@ mod tests {
                 ..so_my_friend()
             };
             assert_eq!(
-                hypothesis(&transcript, false).unwrap().segmentation,
+                hypothesis(&transcript, None).unwrap().segmentation,
                 expected
             );
         }
@@ -311,7 +317,7 @@ mod tests {
             segments: vec![segment(0, 0, 0, 0, " Bonjour tout le monde")],
             ..Transcript::default()
         };
-        let hypothesis = hypothesis(&transcript, false).unwrap();
+        let hypothesis = hypothesis(&transcript, None).unwrap();
         assert_eq!(hypothesis.segmentation, Segmentation::Native);
         let segment = only_segment(hypothesis);
         assert_eq!(segment.text, "Bonjour tout le monde");
@@ -319,24 +325,56 @@ mod tests {
         assert_eq!(segment.words, Vec::new());
     }
 
+    fn languages(codes: &[&str]) -> ModelLanguages {
+        let codes: Vec<String> = codes.iter().map(|code| (*code).to_owned()).collect();
+        ModelLanguages::from_codes(&codes).unwrap()
+    }
+
+    fn detected(tag: &str) -> LanguageEstimate {
+        LanguageEstimate {
+            tag: tag.parse().unwrap(),
+            confidence: None,
+        }
+    }
+
     #[test]
     fn the_language_is_reported_only_when_it_was_asked_for() {
         let mut transcript = so_my_friend();
         transcript.language = Some("en".to_owned());
-        let detected = hypothesis(&transcript, true).unwrap().language;
-        assert_eq!(
-            detected,
-            Some(LanguageEstimate {
-                tag: LanguageTag::english(),
-                confidence: None,
-            })
-        );
-        assert_eq!(hypothesis(&transcript, false).unwrap().language, None);
+        let multilingual = languages(&["en", "fr"]);
+        let language = hypothesis(&transcript, Some(&multilingual))
+            .unwrap()
+            .language;
+        assert_eq!(language, Some(detected("en")));
+        assert_eq!(hypothesis(&transcript, None).unwrap().language, None);
     }
 
     #[test]
-    fn a_library_without_a_language_gives_none() {
-        assert_eq!(hypothesis(&so_my_friend(), true).unwrap().language, None);
+    fn a_code_the_library_names_is_read_as_its_current_tag() {
+        let mut transcript = so_my_friend();
+        transcript.language = Some("jw".to_owned());
+        let language = hypothesis(&transcript, Some(&languages(&["en", "jw"])))
+            .unwrap()
+            .language;
+        assert_eq!(language, Some(detected("jv")));
+    }
+
+    #[test]
+    fn a_model_of_one_language_reports_it_without_detecting() {
+        let english = languages(&["en"]);
+        let language = hypothesis(&so_my_friend(), Some(&english))
+            .unwrap()
+            .language;
+        assert_eq!(language, Some(detected("en")));
+    }
+
+    #[test]
+    fn a_library_without_a_language_gives_none_for_a_model_of_several() {
+        let multilingual = languages(&["en", "fr"]);
+        let language = hypothesis(&so_my_friend(), Some(&multilingual))
+            .unwrap()
+            .language;
+        assert_eq!(language, None);
     }
 
     #[test]
@@ -344,7 +382,7 @@ mod tests {
         let mut transcript = so_my_friend();
         transcript.language = Some("<|nospeech|>".to_owned());
         assert!(matches!(
-            hypothesis(&transcript, true),
+            hypothesis(&transcript, Some(&languages(&["en", "fr"]))),
             Err(TranscribeEngineError::LanguageCode { .. })
         ));
     }

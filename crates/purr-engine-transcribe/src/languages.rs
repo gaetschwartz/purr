@@ -86,6 +86,14 @@ mod tests {
     }
 
     #[test]
+    fn a_hint_goes_out_under_a_retired_code_when_the_model_lists_that() {
+        let languages = languages(&["he", "jw", "haw", "yue"]);
+        assert_eq!(languages.code(&tag("iw")), Some("he"));
+        assert_eq!(languages.code(&tag("jv")), Some("jw"));
+        assert_eq!(languages.code(&tag("haw")), Some("haw"));
+    }
+
+    #[test]
     fn a_model_that_lists_no_language_takes_any_and_is_given_no_hint() {
         let languages = languages(&[]);
         assert_eq!(languages.support(), &LanguageSupport::Any);

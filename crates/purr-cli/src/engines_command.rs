@@ -123,7 +123,7 @@ fn lines(reports: &[EngineReport]) -> Vec<String> {
 }
 
 pub fn handle(json_output: bool) -> CliResult<()> {
-    let reports = engine_report::reports(&engines::all(), &engines::KNOWN);
+    let reports = engine_report::reports(&engines::all(), &[]);
     if json_output {
         resultln!(
             "{}",
@@ -181,7 +181,7 @@ mod tests {
 
     fn loaded() -> EngineReport {
         EngineReport::new(
-            EngineId::WhisperCpp,
+            EngineId::TranscribeCpp,
             EngineAvailability::Loaded(LoadedEngine {
                 version: None,
                 directory: None,
@@ -213,7 +213,7 @@ mod tests {
         assert_eq!(
             engine_lines(&loaded()),
             [
-                "whisper.cpp engine - Available (linked into the executable)",
+                "transcribe.cpp engine - Available (linked into the executable)",
                 "  Backends: Vulkan, CPU",
                 "  CPU instruction sets: AVX2, FMA",
                 "  Device 0 - CPU",
@@ -259,7 +259,7 @@ mod tests {
 
     #[test]
     fn engines_are_separated_by_a_blank_line() {
-        let reports = [loaded(), EngineReport::not_built(EngineId::TranscribeCpp)];
+        let reports = [loaded(), EngineReport::not_built(EngineId::Browser)];
         let all = lines(&reports);
         let (first, second) = all.split_at(all.len() - 2);
         assert_eq!(
@@ -268,10 +268,7 @@ mod tests {
         );
         assert_eq!(
             second,
-            [
-                "",
-                "transcribe.cpp engine - Not built into this copy of Purr"
-            ]
+            ["", "browser engine - Not built into this copy of Purr"]
         );
     }
 
@@ -279,7 +276,7 @@ mod tests {
     fn the_json_says_whether_each_engine_is_built_and_available() {
         let reports = [
             library_missing(),
-            EngineReport::not_built(EngineId::TranscribeCpp),
+            EngineReport::not_built(EngineId::Browser),
         ];
         let document: serde_json::Value = serde_json::from_str(&json(&reports).unwrap()).unwrap();
         let backends = json!([
@@ -305,7 +302,7 @@ mod tests {
                         "build": { "backends": backends, "cpu": ["Avx2", "Fma"] }
                     },
                     {
-                        "engine": "transcribe-cpp",
+                        "engine": "browser",
                         "status": "not_built",
                         "built": false,
                         "available": false,

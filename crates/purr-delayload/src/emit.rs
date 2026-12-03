@@ -62,26 +62,21 @@ fn windows_link_directives(libraries: &RuntimeLibraries, scope: LinkScope) -> Ve
         .collect()
 }
 
-/// Keeps the executable's static ggml out of its dynamic symbol table. With it exported, the
-/// dynamic linker binds the calls of `libtranscribe` and its own ggml to the executable's copy.
-const LINUX_HIDE_ARCHIVE_SYMBOLS: &str = "cargo::rustc-link-arg-bins=-Wl,--exclude-libs,ALL";
-
-fn linux_link_directives(libraries: &RuntimeLibraries, transcribe: bool) -> Vec<String> {
-    let hide_ggml = transcribe.then(|| LINUX_HIDE_ARCHIVE_SYMBOLS.to_owned());
+fn linux_link_directives(libraries: &RuntimeLibraries) -> Vec<String> {
     let vulkan_calls: &[&str] = if libraries.vulkan.is_empty() {
         &[]
     } else {
         LINUX_VULKAN_DIRECT_CALLS
     };
-    hide_ggml
-        .into_iter()
-        .chain(vulkan_calls.iter().flat_map(|function| {
+    vulkan_calls
+        .iter()
+        .flat_map(|function| {
             [
                 format!("cargo::rustc-link-arg-bins=-Wl,--wrap={function}"),
                 // pulls the forwarder out of its archive whatever the link order
                 format!("cargo::rustc-link-arg-bins=-Wl,--undefined=__wrap_{function}"),
             ]
-        }))
+        })
         .collect()
 }
 
@@ -89,12 +84,11 @@ fn linux_link_directives(libraries: &RuntimeLibraries, transcribe: bool) -> Vec<
 pub fn link_directives(
     target: LinkTarget,
     libraries: &RuntimeLibraries,
-    transcribe: bool,
     scope: LinkScope,
 ) -> Vec<String> {
     match (target, scope) {
         (LinkTarget::WindowsMsvc, scope) => windows_link_directives(libraries, scope),
-        (LinkTarget::LinuxGnu, LinkScope::Bins) => linux_link_directives(libraries, transcribe),
+        (LinkTarget::LinuxGnu, LinkScope::Bins) => linux_link_directives(libraries),
         (LinkTarget::LinuxGnu, LinkScope::Tests) | (LinkTarget::Other, _) => Vec::new(),
     }
 }
@@ -131,14 +125,17 @@ fn print_all(directives: &[String]) {
     }
 }
 
-/// Ask the linker to defer loading the GPU runtime libraries of the binaries of this package.
-pub fn emit_link_args() -> Result<(), DiscoveryError> {
-    let request = Request::from_cargo_env();
+/// Ask the linker to defer loading the runtime libraries of the binaries of this package: those
+/// of its GPU backends and, with `transcribe`, the transcribe.cpp engine's.
+pub fn emit_link_args(transcribe: bool) -> Result<(), DiscoveryError> {
+    let request = Request {
+        transcribe,
+        ..Request::from_cargo_env()
+    };
     let libraries = request.resolve()?;
     print_all(&link_directives(
         request.target,
         &libraries,
-        request.transcribe,
         LinkScope::Bins,
     ));
     Ok(())
@@ -169,7 +166,6 @@ pub fn emit_transcribe_engine() -> Result<(), DiscoveryError> {
         .chain(link_directives(
             request.target,
             &libraries,
-            request.transcribe,
             LinkScope::Tests,
         ))
         .chain(build_dir_directive(
@@ -208,7 +204,7 @@ mod tests {
     #[test]
     fn link_directives_delay_load_each_library_then_link_the_helper() {
         assert_eq!(
-            link_directives(LinkTarget::WindowsMsvc, &libraries(), true, LinkScope::Bins),
+            link_directives(LinkTarget::WindowsMsvc, &libraries(), LinkScope::Bins),
             [
                 "cargo::rustc-link-arg-bins=/DELAYLOAD:cublasLt64_13.dll",
                 "cargo::rustc-link-arg-bins=/DELAYLOAD:cublas64_13.dll",
@@ -227,12 +223,7 @@ mod tests {
             ..RuntimeLibraries::default()
         };
         assert_eq!(
-            link_directives(
-                LinkTarget::WindowsMsvc,
-                &transcribe_only,
-                true,
-                LinkScope::Tests
-            ),
+            link_directives(LinkTarget::WindowsMsvc, &transcribe_only, LinkScope::Tests),
             [
                 "cargo::rustc-link-arg-tests=/DELAYLOAD:transcribe.dll",
                 "cargo::rustc-link-arg-tests=delayimp.lib",
@@ -244,7 +235,7 @@ mod tests {
     #[test]
     fn linux_test_executables_get_no_link_arguments() {
         assert_eq!(
-            link_directives(LinkTarget::LinuxGnu, &libraries(), true, LinkScope::Tests),
+            link_directives(LinkTarget::LinuxGnu, &libraries(), LinkScope::Tests),
             Vec::<String>::new()
         );
     }
@@ -253,7 +244,7 @@ mod tests {
     fn nothing_to_delay_load_emits_no_link_arguments() {
         for target in [LinkTarget::WindowsMsvc, LinkTarget::LinuxGnu] {
             assert_eq!(
-                link_directives(target, &RuntimeLibraries::default(), false, LinkScope::Bins),
+                link_directives(target, &RuntimeLibraries::default(), LinkScope::Bins),
                 Vec::<String>::new()
             );
         }
@@ -267,7 +258,7 @@ mod tests {
             transcribe: Vec::new(),
         };
         assert_eq!(
-            link_directives(LinkTarget::LinuxGnu, &libraries, false, LinkScope::Bins),
+            link_directives(LinkTarget::LinuxGnu, &libraries, LinkScope::Bins),
             [
                 "cargo::rustc-link-arg-bins=-Wl,--wrap=vkGetInstanceProcAddr",
                 "cargo::rustc-link-arg-bins=-Wl,--undefined=__wrap_vkGetInstanceProcAddr",
@@ -280,34 +271,6 @@ mod tests {
     }
 
     #[test]
-    fn linux_with_transcribe_hides_the_archive_symbols_before_the_vulkan_wraps() {
-        let libraries = RuntimeLibraries {
-            cuda: Vec::new(),
-            vulkan: vec!["libvulkan.so.1".to_owned()],
-            transcribe: Vec::new(),
-        };
-        let directives = link_directives(LinkTarget::LinuxGnu, &libraries, true, LinkScope::Bins);
-        assert_eq!(
-            directives.first().map(String::as_str),
-            Some("cargo::rustc-link-arg-bins=-Wl,--exclude-libs,ALL")
-        );
-        assert_eq!(directives.len(), 1 + 2 * LINUX_VULKAN_DIRECT_CALLS.len());
-    }
-
-    #[test]
-    fn linux_with_transcribe_alone_only_hides_the_archive_symbols() {
-        assert_eq!(
-            link_directives(
-                LinkTarget::LinuxGnu,
-                &RuntimeLibraries::default(),
-                true,
-                LinkScope::Bins
-            ),
-            ["cargo::rustc-link-arg-bins=-Wl,--exclude-libs,ALL"]
-        );
-    }
-
-    #[test]
     fn linux_cuda_alone_needs_no_link_arguments() {
         let libraries = RuntimeLibraries {
             cuda: vec!["libcuda.so.1".to_owned()],
@@ -315,7 +278,7 @@ mod tests {
             transcribe: Vec::new(),
         };
         assert_eq!(
-            link_directives(LinkTarget::LinuxGnu, &libraries, false, LinkScope::Bins),
+            link_directives(LinkTarget::LinuxGnu, &libraries, LinkScope::Bins),
             Vec::<String>::new()
         );
     }
@@ -323,7 +286,7 @@ mod tests {
     #[test]
     fn other_targets_get_no_link_arguments() {
         assert_eq!(
-            link_directives(LinkTarget::Other, &libraries(), true, LinkScope::Bins),
+            link_directives(LinkTarget::Other, &libraries(), LinkScope::Bins),
             Vec::<String>::new()
         );
     }

@@ -28,5 +28,5 @@ fn main() -> ExitCode {
         println!("cargo::error={error}");
         return ExitCode::FAILURE;
     }
-    purr_delayload::emit::report(purr_delayload::emit::emit_link_args())
+    purr_delayload::emit::report(purr_delayload::emit::emit_link_args(true))
 }

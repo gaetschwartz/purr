@@ -63,10 +63,7 @@ impl EngineReport {
             Err(unavailable) => Self::new(
                 engine.id(),
                 EngineAvailability::Unavailable(unavailable),
-                Inventory {
-                    build: engine.build_info(),
-                    ..Inventory::default()
-                },
+                Inventory::without_devices(engine),
             ),
         }
     }
@@ -208,7 +205,7 @@ mod tests {
     #[test]
     fn a_loaded_engine_lists_its_own_devices_by_its_own_index() {
         let engines = [scripted(
-            EngineId::WhisperCpp,
+            EngineId::Browser,
             loaded("1.0"),
             vec![
                 device(0, "Radeon", Vulkan, DeviceType::Igpu),
@@ -251,11 +248,11 @@ mod tests {
     #[test]
     fn an_expected_engine_that_is_not_in_the_list_is_not_built() {
         let engines = [scripted(
-            EngineId::WhisperCpp,
+            EngineId::Browser,
             loaded("1.0"),
             vec![processor()],
         )];
-        let found = reports(&engines, &[EngineId::WhisperCpp, EngineId::TranscribeCpp]);
+        let found = reports(&engines, &[EngineId::Browser, EngineId::TranscribeCpp]);
         assert_eq!(
             found
                 .iter()
@@ -263,7 +260,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             [
                 (
-                    EngineId::WhisperCpp,
+                    EngineId::Browser,
                     EngineAvailability::Loaded(purr_common::accel::LoadedEngine {
                         version: Some("1.0".to_owned()),
                         directory: None
@@ -277,7 +274,7 @@ mod tests {
     #[test]
     fn a_device_is_found_by_its_index_in_the_engines_own_list() {
         let engines = [scripted(
-            EngineId::WhisperCpp,
+            EngineId::Browser,
             loaded("1.0"),
             vec![processor()],
         )];

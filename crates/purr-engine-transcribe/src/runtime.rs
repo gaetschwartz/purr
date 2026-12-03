@@ -16,11 +16,14 @@ use purr_core::accel::{
     runtime_dir::{Environment, search_dirs},
     runtime_library::detect_missing,
 };
-use tracing::debug;
+use tracing::{debug, warn};
 
 use crate::logging;
 
 const LIBRARIES: Option<&str> = option_env!("PURR_TRANSCRIBE_RUNTIME_LIBS");
+/// The CUDA backend module, which the CUDA runtime pack carries without transcribe.cpp's own
+/// libraries
+const CUDA_MODULE: &str = "ggml-cuda.dll";
 const BUILD_DIR: Option<&str> = option_env!("PURR_TRANSCRIBE_BUILD_DIR");
 
 /// transcribe.cpp, loaded and with its backend modules registered.
@@ -145,11 +148,21 @@ fn load() -> Result<Runtime, Unavailable> {
     debug!("GPU runtime libraries that cannot be opened: {missing:?}");
     let searched: Vec<PathBuf> = dirs.into_iter().map(|dir| dir.path).collect();
     let libraries: Vec<&str> = libraries().collect();
-    open_libraries(&SystemLoader, &libraries, searched, |directory| {
+    open_libraries(&SystemLoader, &libraries, searched.clone(), |directory| {
         logging::install_if_requested();
         transcribe_cpp::init_backends_default().map_err(|error| Unavailable::Backends {
             source: Arc::new(error),
         })?;
+        if cfg!(feature = "cuda")
+            && let Some(pack) =
+                cuda_pack(&SystemLoader, &libraries, directory.as_deref(), &searched)
+            && let Err(error) = transcribe_cpp::init_backends(pack)
+        {
+            warn!(
+                "the CUDA module in {} cannot be used: {error}",
+                pack.display()
+            );
+        }
         Ok(Runtime {
             version: transcribe_cpp::version(),
             directory,
@@ -184,6 +197,27 @@ fn open_libraries(
         });
     }
     start(directory)
+}
+
+/// The runtime folder to take the CUDA module from when `own`, the folder transcribe.cpp was
+/// opened from, has none: the first that holds the module without any of `libraries`.
+fn cuda_pack<'a>(
+    loader: &impl Loader,
+    libraries: &[&str],
+    own: Option<&Path>,
+    searched: &'a [PathBuf],
+) -> Option<&'a Path> {
+    let own = own?;
+    if loader.contains(own, CUDA_MODULE) {
+        return None;
+    }
+    searched.iter().map(PathBuf::as_path).find(|dir| {
+        *dir != own
+            && loader.contains(dir, CUDA_MODULE)
+            && !libraries
+                .iter()
+                .any(|library| loader.contains(dir, library))
+    })
 }
 
 enum Opening<'a> {
@@ -354,6 +388,49 @@ mod tests {
             outcome.ok().and_then(|runtime| runtime.directory),
             Some(PathBuf::from("/b"))
         );
+    }
+
+    fn pack<'a>(files: &[(&str, &str)], searched: &'a [PathBuf]) -> Option<&'a Path> {
+        cuda_pack(
+            &fake(files),
+            &["transcribe.dll"],
+            Some(Path::new("/app")),
+            searched,
+        )
+    }
+
+    #[test]
+    fn a_folder_with_the_cuda_module_alone_is_a_pack() {
+        let searched = dirs(&["/app", "/user"]);
+        assert_eq!(
+            pack(
+                &[("/app", "transcribe.dll"), ("/user", "ggml-cuda.dll")],
+                &searched
+            ),
+            Some(Path::new("/user"))
+        );
+    }
+
+    #[test]
+    fn a_whole_installation_elsewhere_is_not_a_pack() {
+        let searched = dirs(&["/app", "/user"]);
+        let files = [
+            ("/app", "transcribe.dll"),
+            ("/user", "ggml-cuda.dll"),
+            ("/user", "transcribe.dll"),
+        ];
+        assert_eq!(pack(&files, &searched), None);
+    }
+
+    #[test]
+    fn a_cuda_module_next_to_the_library_needs_no_pack() {
+        let searched = dirs(&["/app", "/user"]);
+        let files = [
+            ("/app", "transcribe.dll"),
+            ("/app", "ggml-cuda.dll"),
+            ("/user", "ggml-cuda.dll"),
+        ];
+        assert_eq!(pack(&files, &searched), None);
     }
 
     #[test]

@@ -120,7 +120,7 @@ mod tests {
 
     #[test]
     fn an_engine_that_runs_has_no_note() {
-        assert_eq!(engine_note(&loaded_engine(EngineId::WhisperCpp)), None);
+        assert_eq!(engine_note(&loaded_engine(EngineId::Browser)), None);
     }
 
     #[test]
@@ -180,7 +180,7 @@ mod tests {
     #[test]
     fn only_the_engines_that_cannot_run_are_listed() {
         let engines = [
-            loaded_engine(EngineId::WhisperCpp),
+            loaded_engine(EngineId::Browser),
             unavailable(EngineUnavailable::NoBackend {
                 detail: String::new(),
             }),
@@ -191,33 +191,30 @@ mod tests {
     #[test]
     fn a_device_names_its_engines_only_when_another_running_engine_skips_it() {
         let engines = [
-            loaded_engine(EngineId::WhisperCpp),
+            loaded_engine(EngineId::Browser),
             loaded_engine(EngineId::TranscribeCpp),
         ];
         assert_eq!(
-            only_used_by(&[EngineId::WhisperCpp, EngineId::TranscribeCpp], &engines),
+            only_used_by(&[EngineId::Browser, EngineId::TranscribeCpp], &engines),
             None
         );
         assert_eq!(
-            only_used_by(&[EngineId::WhisperCpp], &engines),
-            Some(vec![EngineId::WhisperCpp])
+            only_used_by(&[EngineId::Browser], &engines),
+            Some(vec![EngineId::Browser])
         );
     }
 
     #[test]
     fn with_one_engine_running_a_device_says_nothing_about_engines() {
         let engines = [
-            loaded_engine(EngineId::WhisperCpp),
+            loaded_engine(EngineId::Browser),
             unavailable(EngineUnavailable::NoBackend {
                 detail: String::new(),
             }),
         ];
-        assert_eq!(only_used_by(&[EngineId::WhisperCpp], &engines), None);
+        assert_eq!(only_used_by(&[EngineId::Browser], &engines), None);
         assert_eq!(
-            only_used_by(
-                &[EngineId::WhisperCpp],
-                &[loaded_engine(EngineId::WhisperCpp)]
-            ),
+            only_used_by(&[EngineId::Browser], &[loaded_engine(EngineId::Browser)]),
             None
         );
     }

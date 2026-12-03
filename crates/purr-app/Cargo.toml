@@ -18,7 +18,6 @@ path = "src/main.rs"
 [dependencies]
 # Desktop-only dependencies
 purr-core = { path = "../purr-core", optional = true }
-purr-engine-whisper = { path = "../purr-engine-whisper", optional = true }
 purr-common = { path = "../purr-common" }
 tokio = { version = "1.47.1", default-features = false }
 tracing-subscriber = { version = "0.3" }
@@ -85,7 +84,7 @@ desktop = [
   "dioxus/desktop",
   "tokio/full",
   "purr-core",
-  "purr-engine-whisper",
+  "dep:purr-engine-transcribe",
   "rfd",
   "cached",
   "serde_json",
@@ -99,15 +98,13 @@ desktop = [
 # Mobile feature
 mobile = ["dioxus/mobile"]
 
-vulkan = ["purr-engine-whisper/vulkan", "purr-engine-transcribe?/vulkan"]
-cuda = ["purr-engine-whisper/cuda", "purr-engine-transcribe?/cuda"]
-metal = ["purr-engine-whisper/metal", "purr-engine-transcribe?/metal"]
-coreml = ["purr-engine-whisper/coreml"]
+vulkan = ["purr-engine-transcribe?/vulkan"]
+cuda = ["purr-engine-transcribe?/cuda"]
+metal = ["purr-engine-transcribe?/metal"]
 static-ffmpeg = ["purr-core/static-ffmpeg"]
 gloo-timers = ["dep:gloo-timers"]
 parking_lot = ["dep:parking_lot"]
 web-sys = ["dep:web-sys"]
-transcribe = ["dep:purr-engine-transcribe"]
 memory-stats = ["dep:memory-stats"]
 
 [dev-dependencies]

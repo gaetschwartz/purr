@@ -469,7 +469,7 @@ mod tests {
         selector(text)
             .resolve(
                 EngineDevices {
-                    engine: EngineId::WhisperCpp,
+                    engine: EngineId::Browser,
                     devices: &devices,
                 },
                 &[],
@@ -504,7 +504,7 @@ mod tests {
                     devices: &own,
                 },
                 &[EngineDevices {
-                    engine: EngineId::WhisperCpp,
+                    engine: EngineId::Browser,
                     devices: &other,
                 }],
             )
@@ -523,7 +523,7 @@ mod tests {
             panic!("expected a device the engine cannot use");
         };
         assert_eq!(engine, EngineId::TranscribeCpp);
-        assert_eq!(seen_by, [EngineId::WhisperCpp]);
+        assert_eq!(seen_by, [EngineId::Browser]);
         assert_eq!(
             devices.iter().map(|d| d.index).collect::<Vec<_>>(),
             [Some(0)]
@@ -768,7 +768,7 @@ mod tests {
         let error = index_of("backend=vulkan").unwrap_err();
         assert_eq!(
             error.to_string(),
-            "`backend=vulkan` matches 2 devices of the whisper.cpp engine:\n  \
+            "`backend=vulkan` matches 2 devices of the browser engine:\n  \
              1: Vulkan - RTX, discrete GPU, id 0000:01:00.0\n  \
              2: Vulkan - Radeon, integrated GPU, id not reported\n\
              add one of these fields to pick one: index, id, type"

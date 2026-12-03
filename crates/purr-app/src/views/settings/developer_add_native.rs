@@ -91,7 +91,7 @@ pub fn AddNativeModel() -> Element {
     rsx! {
         Group {
             header: "Add a developer model",
-            footer: "The model is read from where it is. A GGML file runs on the whisper.cpp engine and a GGUF file on the transcribe.cpp engine.",
+            footer: "The model is read from where it is. GGML and GGUF files run on the transcribe.cpp engine.",
             Item {
                 title: "Family",
                 control: rsx! {

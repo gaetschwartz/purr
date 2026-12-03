@@ -10,7 +10,7 @@ purr-common = { version = "0.1.0", path = "../purr-common" }
 purr-core = { version = "0.1.0", path = "../purr-core" }
 oopsie = { workspace = true }
 tracing = "0.1.41"
-transcribe-cpp = { version = "0.4.2", default-features = false, features = ["dynamic-backends"] }
+transcribe-cpp = { version = "=0.5.2", default-features = false, features = ["dynamic-backends"] }
 
 [features]
 cuda = ["transcribe-cpp/cuda", "purr-core/cuda"]

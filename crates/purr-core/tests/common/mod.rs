@@ -37,7 +37,7 @@ pub fn fixture_registry(bytes: &[u8]) -> Result<Arc<Registry>, Box<dyn Error>> {
         },
         "models": [
             {
-                "id": "fixture", "engine": "whisper-cpp", "format": "ggml-bin", "source": "main",
+                "id": "fixture", "engine": "transcribe-cpp", "format": "ggml-bin", "source": "main",
                 "filename": FIXTURE_FILENAME, "family": "tiny", "profile": "plain",
                 "quantization": "f16", "size_bytes": bytes.len(),
                 "sha256": digest_of(bytes).to_string(), "description": "Fixture"

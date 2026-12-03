@@ -1,11 +1,11 @@
 # Whisper UI
 
-A high-performance audio transcription tool built with Rust, using OpenAI's Whisper model via whisper.cpp bindings and FFmpeg for audio processing.
+A high-performance audio transcription tool built with Rust, running OpenAI's Whisper and other speech recognition models with transcribe.cpp, and FFmpeg for audio processing.
 
 ## Features
 
 - 🚀 **High Performance**: Built with Rust for maximum performance
-- 🎯 **GPU Acceleration**: CUDA/OpenCL support for faster transcription
+- 🎯 **GPU Acceleration**: CUDA, Vulkan and Metal for faster transcription
 - 🎵 **Multiple Audio Formats**: Supports MP3, WAV, FLAC, M4A, and more via FFmpeg
 - 🌍 **Multi-language**: Support for 99+ languages with auto-detection
 - 📝 **Multiple Output Formats**: Text, JSON, and SRT subtitle formats
@@ -68,9 +68,11 @@ Available models:
 - `medium.en` / `medium` - 1.5 GB / 1.5 GB
 - `large-v1` / `large-v2` / `large-v3` - 2.9 GB
 
+Whisper models give times for each segment, not for each word, and no word scores.
+
 ### Parakeet models
 
-Builds with the `transcribe` cargo feature also run NVIDIA Parakeet TDT v3 through
+Purr also runs NVIDIA Parakeet TDT v3 through
 [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp), on the CPU or, in a build with the `vulkan`, `cuda` or `metal` feature, on the GPU. It transcribes 25
 European languages (Bulgarian, Croatian, Czech, Danish, Dutch, English, Estonian, Finnish, French,
 German, Greek, Hungarian, Italian, Latvian, Lithuanian, Maltese, Polish, Portuguese, Romanian,
@@ -105,7 +107,8 @@ cd purr
 # Build the project
 cargo build --release
 
-# The binary will be at target/release/purr
+# The binary will be at target/release/purr. On Linux and macOS it needs the
+# transcribe.cpp libraries of the build, see docs/architecture/runtime-libraries.md
 ```
 
 ### Running Tests
@@ -223,7 +226,7 @@ You can also use the core library in your own Rust projects:
 ```toml
 [dependencies]
 purr-core = { path = "path/to/purr-core" }
-purr-engine-whisper = { path = "path/to/purr-engine-whisper" }
+purr-engine-transcribe = { path = "path/to/purr-engine-transcribe" }
 tokio = { version = "1.0", features = ["full"] }
 ```
 
@@ -235,12 +238,12 @@ use purr_core::{
     engine::Engine,
     pipeline::{result::collect, run::{Input, transcribe}},
 };
-use purr_engine_whisper::engine::WhisperEngine;
+use purr_engine_transcribe::engine::TranscribeEngine;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let engines: Vec<Arc<dyn Engine>> = vec![Arc::new(WhisperEngine)];
-    let model = purr_core::ModelManager::new()?.reference(PathBuf::from("ggml-base.bin"));
+    let engines: Vec<Arc<dyn Engine>> = vec![Arc::new(TranscribeEngine)];
+    let model = purr_core::ModelManager::new()?.reference(PathBuf::from("ggml-base.bin")).await?;
     let config = RunConfig::new()
         .with_language("en".parse()?)
         .with_threads(4)
@@ -304,7 +307,7 @@ This project is licensed under the MIT License - see the LICENSE file for detail
 ## Acknowledgments
 
 - [OpenAI Whisper](https://github.com/openai/whisper) - The original Whisper model
-- [whisper.cpp](https://github.com/ggerganov/whisper.cpp) - C++ implementation  
-- [whisper-rs](https://github.com/tazz4843/whisper-rs) - Rust bindings
-- [NVIDIA Parakeet](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) (CC BY 4.0) and [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp) - the Parakeet engine
+- [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp) - the inference engine
+- [whisper.cpp](https://github.com/ggerganov/whisper.cpp) - the format of the Whisper model files
+- [NVIDIA Parakeet](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) (CC BY 4.0)
 - [FFmpeg](https://ffmpeg.org/) - Audio processing

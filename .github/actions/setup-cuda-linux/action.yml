@@ -7,7 +7,7 @@ inputs:
   packages:
     description: "Packages to install, without the version suffix; cuda-toolkit installs everything"
     required: false
-    default: cuda-nvcc cuda-cudart-dev libcublas-dev
+    default: cuda-nvcc cuda-cudart-dev cuda-nvml-dev libcublas-dev
 runs:
   using: composite
   steps:
@@ -29,9 +29,6 @@ runs:
         for package in $CUDA_PACKAGES; do packages+=("$package-$suffix"); done
         sudo apt-get install -y --no-install-recommends "${packages[@]}"
         cuda_path="/usr/local/cuda-$short"
-        # whisper-rs-sys links libcuda and libculibos from /usr/local/cuda only
-        [ -e /usr/local/cuda ] || sudo ln -s "$cuda_path" /usr/local/cuda
-        ls /usr/local/cuda/lib64/stubs/libcuda.so /usr/local/cuda/lib64/libculibos.a
         "$cuda_path/bin/nvcc" --version
         echo "CUDA_PATH=$cuda_path" >> "$GITHUB_ENV"
         echo "$cuda_path/bin" >> "$GITHUB_PATH"

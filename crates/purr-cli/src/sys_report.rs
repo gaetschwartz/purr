@@ -18,15 +18,15 @@ use purr_core::{
 use crate::engine_status::EngineJson;
 
 /// Whether the reports come from several engines, which makes the devices a union with a `seen
-/// by` and adds the engines' own status.
-pub const fn is_union(reports: &[EngineReport]) -> bool {
+/// by`.
+const fn is_union(reports: &[EngineReport]) -> bool {
     reports.len() > 1
 }
 
-/// The whole report as one JSON document. With several engines it adds `engines`, each engine's
-/// status and devices, and `hardware`, the devices of all of them with the engines that see each.
+/// The whole report as one JSON document. With engines it adds `engines`, each engine's status
+/// and devices, and `hardware`, the devices of all of them with the engines that see each.
 pub fn json(sys: &SystemInfo, reports: &[EngineReport]) -> serde_json::Result<String> {
-    if !is_union(reports) {
+    if reports.is_empty() {
         return serde_json::to_string_pretty(sys);
     }
     let mut report = serde_json::to_value(sys)?;
@@ -69,9 +69,7 @@ const fn answer(answer: Option<bool>) -> &'static str {
 }
 
 fn compiled_in(cpu: &CpuReport, feature: CpuFeature) -> Option<bool> {
-    feature
-        .reported_by_build()
-        .then(|| cpu.built_with.contains(&feature))
+    (cpu.states_build() && feature.reported_by_build()).then(|| cpu.built_with.contains(&feature))
 }
 
 fn on_this_cpu(cpu: &CpuReport, feature: CpuFeature) -> Option<bool> {
@@ -117,6 +115,9 @@ pub fn cpu_lines(cpu: &CpuReport) -> Vec<String> {
             "  Supported by this CPU but not compiled in: {}",
             CpuFeature::join_labels(&unused)
         ));
+    }
+    if !cpu.states_build() {
+        lines.push("  The CPU code is picked at run time to match this processor".to_owned());
     }
     if cpu.detected.is_none() {
         lines.push("  This CPU's instruction sets cannot be queried on this platform".to_owned());
@@ -360,6 +361,20 @@ mod tests {
     }
 
     #[test]
+    fn a_build_that_picks_its_cpu_code_at_run_time_claims_nothing_about_it() {
+        let lines = cpu_lines(&cpu(&[], Some(&[CpuFeature::Avx2])));
+        assert_eq!(
+            lines.get(4).map(String::as_str),
+            Some("  AVX2        n/a       yes")
+        );
+        assert_eq!(
+            lines.last().map(String::as_str),
+            Some("  The CPU code is picked at run time to match this processor")
+        );
+        assert_eq!(lines.len(), 2 + CpuFeature::ALL.len() + 1);
+    }
+
+    #[test]
     fn a_processor_that_cannot_be_queried_says_so_instead_of_answering_no() {
         let lines = cpu_lines(&cpu(&[CpuFeature::Avx2], None));
         assert_eq!(
@@ -556,12 +571,12 @@ mod tests {
     }
 
     #[test]
-    fn several_engines_add_engines_and_hardware_and_one_leaves_the_report_unchanged() {
+    fn the_json_lists_the_engines_and_the_hardware_they_see() {
         let sys = report(&[(AccelBackend::Cpu, FeatureStatus::Available(None))]);
-        let whisper = loaded_report(EngineId::WhisperCpp, vec![device(DeviceType::Igpu, None)]);
+        let other = loaded_report(EngineId::Browser, vec![device(DeviceType::Igpu, None)]);
         let transcribe = unloadable_report();
         let with: serde_json::Value =
-            serde_json::from_str(&json(&sys, &[whisper.clone(), transcribe]).expect("serializes"))
+            serde_json::from_str(&json(&sys, &[other, transcribe]).expect("serializes"))
                 .expect("parses");
         assert_eq!(
             with["engines"][1],
@@ -579,16 +594,17 @@ mod tests {
                 "pci_id": null,
                 "kind": "Igpu",
                 "seen_by": [{
-                    "engine": "whisper-cpp",
+                    "engine": "browser",
                     "key": { "backend": "Vulkan", "name": "Intel(R) Iris(R) Xe Graphics", "occurrence": 0 },
                     "index": 2
                 }]
             }])
         );
         let alone: serde_json::Value =
-            serde_json::from_str(&json(&sys, &[whisper]).expect("serializes")).expect("parses");
-        assert_eq!(alone.get("engines"), None);
-        assert_eq!(alone.get("hardware"), None);
+            serde_json::from_str(&json(&sys, &[unloadable_report()]).expect("serializes"))
+                .expect("parses");
+        assert_eq!(alone["engines"][0], with["engines"][1]);
+        assert_eq!(alone["hardware"], json!([]));
     }
 
     fn loaded_report(engine: EngineId, devices: Vec<Device>) -> EngineReport {
@@ -657,7 +673,7 @@ mod tests {
         };
         let blocks = device_blocks(
             &sys,
-            &[loaded_report(EngineId::WhisperCpp, vec![igpu.clone()])],
+            &[loaded_report(EngineId::Browser, vec![igpu.clone()])],
         );
         let mut expected = device_lines(&igpu, &[AccelBackend::Vulkan]).into_iter();
         assert_eq!(
@@ -671,8 +687,8 @@ mod tests {
 
     #[test]
     fn several_engines_list_a_shared_device_once_with_the_index_each_knows() {
-        let whisper = loaded_report(
-            EngineId::WhisperCpp,
+        let other = loaded_report(
+            EngineId::Browser,
             vec![device(DeviceType::Igpu, None), processor(3)],
         );
         let transcribe = loaded_report(
@@ -685,7 +701,7 @@ mod tests {
                 },
             ],
         );
-        let blocks = device_blocks(&report(&[]), &[whisper, transcribe]);
+        let blocks = device_blocks(&report(&[]), &[other, transcribe]);
         assert_eq!(
             blocks
                 .iter()
@@ -697,15 +713,11 @@ mod tests {
             [
                 (
                     "Vulkan - Vulkan0",
-                    Some(
-                        "  Seen by: whisper.cpp engine (device 2), transcribe.cpp engine (device 1)"
-                    )
+                    Some("  Seen by: browser engine (device 2), transcribe.cpp engine (device 1)")
                 ),
                 (
                     "CPU - CPU",
-                    Some(
-                        "  Seen by: whisper.cpp engine (device 3), transcribe.cpp engine (device 0)"
-                    )
+                    Some("  Seen by: browser engine (device 3), transcribe.cpp engine (device 0)")
                 ),
             ]
         );
@@ -720,7 +732,7 @@ mod tests {
         let blocks = device_blocks(
             &report(&[]),
             &[
-                loaded_report(EngineId::WhisperCpp, vec![processor(0), blas]),
+                loaded_report(EngineId::Browser, vec![processor(0), blas]),
                 loaded_report(EngineId::TranscribeCpp, vec![processor(0)]),
             ],
         );
@@ -735,13 +747,11 @@ mod tests {
             [
                 (
                     "CPU - CPU",
-                    Some(
-                        "  Seen by: whisper.cpp engine (device 0), transcribe.cpp engine (device 0)"
-                    )
+                    Some("  Seen by: browser engine (device 0), transcribe.cpp engine (device 0)")
                 ),
                 (
                     "Other - Vulkan0",
-                    Some("  Seen by: whisper.cpp engine (device 2)")
+                    Some("  Seen by: browser engine (device 2)")
                 ),
             ]
         );

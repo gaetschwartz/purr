@@ -315,13 +315,13 @@ mod tests {
             capabilities: None,
             key: Some(DeviceKey::new(backend, name, 0)),
             seen_by: match backend {
-                AccelBackend::Cpu => vec![EngineId::WhisperCpp, EngineId::TranscribeCpp],
+                AccelBackend::Cpu => vec![EngineId::Browser, EngineId::TranscribeCpp],
                 AccelBackend::Cuda
                 | AccelBackend::Hip
                 | AccelBackend::CoreMl
                 | AccelBackend::Metal
                 | AccelBackend::Sycl
-                | AccelBackend::Vulkan => vec![EngineId::WhisperCpp],
+                | AccelBackend::Vulkan => vec![EngineId::Browser],
             },
         }
     }
@@ -661,7 +661,7 @@ mod tests {
         ]);
         let rows = device_rows(&saved, &system());
         assert_eq!(
-            choices(&rows, Some(EngineId::WhisperCpp)),
+            choices(&rows, Some(EngineId::Browser)),
             [
                 DeviceChoice::Automatic,
                 DeviceChoice::Device(vulkan()),
@@ -707,7 +707,7 @@ mod tests {
     fn a_device_the_new_models_engine_cannot_use_is_forgotten() {
         let rows = device_rows(&PerformanceSettings::default(), &system());
         assert_eq!(
-            override_for(Some(&vulkan()), &rows, Some(EngineId::WhisperCpp)),
+            override_for(Some(&vulkan()), &rows, Some(EngineId::Browser)),
             Some(vulkan())
         );
         assert_eq!(
@@ -741,22 +741,22 @@ mod tests {
         let saved = performance(vec![pref(cuda(), false), pref(DeviceKey::cpu(), true)]);
         let rows = device_rows(&saved, &system());
         assert_eq!(
-            override_for(Some(&cuda()), &rows, Some(EngineId::WhisperCpp)),
+            override_for(Some(&cuda()), &rows, Some(EngineId::Browser)),
             None
         );
         assert_eq!(
             override_for(
                 Some(&DeviceKey::new(AccelBackend::Cuda, "Other", 0)),
                 &rows,
-                Some(EngineId::WhisperCpp)
+                Some(EngineId::Browser)
             ),
             None
         );
         assert_eq!(
-            override_for(Some(&vulkan()), &rows, Some(EngineId::WhisperCpp)),
+            override_for(Some(&vulkan()), &rows, Some(EngineId::Browser)),
             Some(vulkan())
         );
-        assert_eq!(override_for(None, &rows, Some(EngineId::WhisperCpp)), None);
+        assert_eq!(override_for(None, &rows, Some(EngineId::Browser)), None);
     }
 
     #[test]

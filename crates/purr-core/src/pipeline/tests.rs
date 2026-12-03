@@ -781,7 +781,7 @@ impl EchoEngine {
 
 impl Engine for EchoEngine {
     fn id(&self) -> EngineId {
-        EngineId::WhisperCpp
+        EngineId::TranscribeCpp
     }
 
     fn build_info(&self) -> BuildInfo {
@@ -821,7 +821,7 @@ async fn loaded(engine: &Arc<EchoEngine>) -> Result<LoadedModel> {
     let engines: Vec<Arc<dyn Engine>> = vec![Arc::clone(engine) as Arc<dyn Engine>];
     let model = ModelRef::new(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml"),
-        EngineId::WhisperCpp,
+        EngineId::TranscribeCpp,
     );
     tokio::time::timeout(PATIENCE, LoadedModel::load(&model, &echo_run(), &engines))
         .await

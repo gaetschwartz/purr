@@ -488,9 +488,9 @@ mod tests {
         Cli::try_parse_from(args).unwrap_err().kind()
     }
 
-    fn whisper(devices: &[DetectedDevice]) -> EngineDevices<'_> {
+    fn other_engine(devices: &[DetectedDevice]) -> EngineDevices<'_> {
         EngineDevices {
-            engine: EngineId::WhisperCpp,
+            engine: EngineId::Browser,
             devices,
         }
     }
@@ -603,7 +603,7 @@ mod tests {
     fn the_selected_device_goes_first_among_the_detected_ones() {
         let detected = detected_workstation();
         let order = cli_of(&["--device", "type=igpu"])
-            .device_order_among(whisper(&detected), &[])
+            .device_order_among(other_engine(&detected), &[])
             .unwrap();
         let igpu = detected
             .iter()
@@ -616,7 +616,8 @@ mod tests {
     fn an_ambiguous_device_is_an_error_not_a_guess() {
         let detected = detected_workstation();
         assert!(matches!(
-            cli_of(&["--device", "backend=vulkan"]).device_order_among(whisper(&detected), &[]),
+            cli_of(&["--device", "backend=vulkan"])
+                .device_order_among(other_engine(&detected), &[]),
             Err(SelectorError::Ambiguous { .. })
         ));
     }
@@ -635,7 +636,7 @@ mod tests {
         };
         assert!(matches!(
             cli_of(&["--device", "type=igpu"])
-                .device_order_among(transcribe, &[whisper(&detected)]),
+                .device_order_among(transcribe, &[other_engine(&detected)]),
             Err(SelectorError::NotOnEngine { .. })
         ));
     }

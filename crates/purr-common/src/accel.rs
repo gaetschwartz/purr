@@ -302,9 +302,19 @@ impl CpuReport {
             .collect()
     }
 
+    /// Whether the build states which instruction sets it was compiled with; one that picks its CPU
+    /// code at run time states none.
+    #[must_use]
+    pub fn states_build(&self) -> bool {
+        !self.built_with.is_empty()
+    }
+
     /// Instruction sets the processor has that the binary was not compiled with.
     #[must_use]
     pub fn unused_by_build(&self) -> Vec<CpuFeature> {
+        if !self.states_build() {
+            return Vec::new();
+        }
         self.detected
             .iter()
             .flatten()

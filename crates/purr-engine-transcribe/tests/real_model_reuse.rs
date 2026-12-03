@@ -20,6 +20,7 @@ use rstest::rstest;
 #[rstest]
 #[case::parakeet(TranscribeModel::Parakeet)]
 #[case::qwen3(TranscribeModel::Qwen3)]
+#[case::whisper(TranscribeModel::WhisperBase)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn real_model_loaded_model_matches_fresh_loads(#[case] which: TranscribeModel) -> TestResult {
     let path = common::model_path(which).await?;

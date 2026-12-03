@@ -10,7 +10,6 @@ path = "src/main.rs"
 [dependencies]
 # Core library
 purr-core.workspace = true
-purr-engine-whisper = { path = "../purr-engine-whisper" }
 purr-common = { path = "../purr-common" }
 
 # CLI argument parsing
@@ -40,7 +39,7 @@ oopsie = { workspace = true, features = ["fancy"] }
 paste = { package = "pastey", version = "0.2" }
 phf = { version = "0.14.0", features = ["macros"] }
 serde = { version = "1.0.229", features = ["derive"] }
-purr-engine-transcribe = { version = "0.1.0", path = "../purr-engine-transcribe", optional = true }
+purr-engine-transcribe = { version = "0.1.0", path = "../purr-engine-transcribe" }
 glob = "0.3.4"
 strfmt = "0.2.6"
 url = "2.5"
@@ -61,12 +60,10 @@ axum = "0.8"
 indicatif = { version = "0.18", features = ["in_memory"] }
 
 [features]
-cuda = ["purr-engine-whisper/cuda", "purr-engine-transcribe?/cuda"]
-vulkan = ["purr-engine-whisper/vulkan", "purr-engine-transcribe?/vulkan"]
-metal = ["purr-engine-whisper/metal", "purr-engine-transcribe?/metal"]
-coreml = ["purr-engine-whisper/coreml"]
+cuda = ["purr-engine-transcribe/cuda"]
+vulkan = ["purr-engine-transcribe/vulkan"]
+metal = ["purr-engine-transcribe/metal"]
 static-ffmpeg = ["purr-core/static-ffmpeg"]
-transcribe = ["dep:purr-engine-transcribe"]
 
 [build-dependencies]
 purr-delayload = { path = "../purr-delayload" }

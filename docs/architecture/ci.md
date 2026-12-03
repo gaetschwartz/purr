@@ -10,7 +10,7 @@ Triggers: pushes to any branch, pull requests, manual runs. A newer run on the s
 |---|---|---|
 | `fmt` | ubuntu-24.04 | `cargo fmt --all --check` |
 | `scripts` | ubuntu-24.04 | `scripts/test-prune-rust-caches.sh` and `scripts/test-drop-ggml-build.sh`, the tests of the cache pruning script and of the ggml build tree removal |
-| `test (linux)` | ubuntu-24.04 | `cargo clippy` (reports warnings without failing on them), then `cargo nextest run --workspace` with static FFmpeg. `.config/nextest.toml` filters out every test or test binary named `real_model_*`, the ones that run a real model (the Whisper, Parakeet and Qwen3-ASR goldens, cancel and live stream, and the CLI tests): CI never loads a model. `just test-models` runs them with `--profile all`, each on one thread, and nextest setup scripts of that profile download the models they need first (`purr models download <name>`; nothing happens when a file of the catalog's size is there); a model that is still missing fails the test. No Rust cache: about 10 minutes, against 3 to 4 with one. The workspace build includes `purr-engine-transcribe`, so it also compiles transcribe.cpp; this is the job where the crate is tested, so that cold build stays. Two last steps build `purr-cli` with `transcribe` and check that `purr sys --json` lists the engine with a device and that the two engines keep their own ggml, see [transcribe.cpp](#transcribecpp-the-second-ggml). |
+| `test (linux)` | ubuntu-24.04 | `cargo clippy` (reports warnings without failing on them), then `cargo nextest run --workspace` with static FFmpeg. `.config/nextest.toml` filters out every test or test binary named `real_model_*`, the ones that run a real model (the Whisper, Parakeet and Qwen3-ASR goldens, cancel and live stream, and the CLI tests): CI never loads a model. `just test-models` runs them with `--profile all`, each on one thread, and nextest setup scripts of that profile download the models they need first (`purr models download <name>`; nothing happens when a file of the catalog's size is there); a model that is still missing fails the test. No Rust cache: about 10 minutes, against 3 to 4 with one. The workspace build compiles transcribe.cpp. A last step builds `purr-cli` and checks that `purr sys --json` lists the engine with a device, see [transcribe.cpp](#transcribecpp). |
 
 ## `build.yml`: artifacts and releases
 
@@ -54,13 +54,13 @@ The script only reads names in this list. The other build variants upload as `pu
 |---|---|---|
 | Rust | `setup-rust`, pinned to one version on every runner (see [Caches](#caches)) | same |
 | Runner | `ubuntu-24.04` | `windows-2025-vs2026`: Visual Studio 2026 (18) with the C++ tools, LLVM (libclang for bindgen), Windows SDK 10.0.26100, CMake 4. Nothing is installed with Chocolatey. `setup-msvc` fails early if the image changes. |
-| CUDA `CUDA_VERSION` | NVIDIA apt repository: `cuda-nvcc`, `cuda-cudart-dev`, `libcublas-dev` and their dependencies | NVIDIA redistributable archives (checked against `redistrib_<version>.json`): `cuda_crt`, `cuda_cudart`, `cuda_nvcc`, `libnvvm`, `libcublas`, `cccl`, `visual_studio_integration`, about 530 MB. The MSBuild CUDA customizations are copied into Visual Studio, because the `cmake` crate configures ggml with the Visual Studio generator. |
+| CUDA `CUDA_VERSION` | NVIDIA apt repository: `cuda-nvcc`, `cuda-cudart-dev`, `cuda-nvml-dev`, `libcublas-dev` and their dependencies | NVIDIA redistributable archives (checked against `redistrib_<version>.json`): `cuda_crt`, `cuda_cudart`, `cuda_nvcc`, `cuda_nvml_dev`, `libnvvm`, `libcublas`, `cccl`, `visual_studio_integration`, about 530 MB. The MSBuild CUDA customizations are copied into Visual Studio, because the `cmake` crate configures ggml with the Visual Studio generator. |
 | Vulkan `VULKAN_SDK_VERSION` | Ubuntu packages and the LunarG SDK tarball | LunarG SDK installer |
 | FFmpeg | vcpkg `x64-linux` | vcpkg `x64-windows-static` (static CRT) |
 
 On Windows the `cmake` crate builds ggml with Ninja, set through `CMAKE_GENERATOR_x86_64_pc_windows_msvc`. That variable reaches only the `cmake` crate, not vcpkg. It takes the MSVC environment from the `cc` crate. Ninja runs nvcc on every core, while the Visual Studio generator compiles the CUDA sources one at a time.
 
-The Windows CLI build runs `cargo build -vv`, because cargo shows a build script's output only with it and the ggml builds run inside build scripts. Its step has its own time limit, shorter than the job's, so the compiler cache is still saved when a cold build does not finish. The two ggml builds do not run inside it: `ggml (windows, whisper)` and `ggml (windows, transcribe)` compile them in parallel with the ffmpeg job, each in its own runner, by building `purr-ggml`, a crate with no code that only depends on `whisper-rs-sys` or `transcribe-cpp-sys`. The CLI and desktop jobs wait for them and then hit the compiler cache. A cold ggml job that reaches its step limit still saves its objects, and the next run resumes.
+The Windows CLI build runs `cargo build -vv`, because cargo shows a build script's output only with it and the ggml builds run inside build scripts. Its step has its own time limit, shorter than the job's, so the compiler cache is still saved when a cold build does not finish. The ggml build does not wait for it: `ggml (windows)` compiles ggml in parallel with the ffmpeg job, in its own runner, by building `purr-ggml`, a crate with no code that only depends on `transcribe-cpp-sys`. The CLI and desktop jobs wait for it and then hit the compiler cache. A cold ggml job that reaches its step limit still saves its objects, and the next run resumes.
 
 Fallbacks:
 
@@ -75,14 +75,14 @@ All caches share the repository's 10 GB limit. Over the limit, GitHub evicts the
 |---|---|---|
 | vcpkg FFmpeg binaries | `vcpkg-ffmpeg-<os>-<vcpkg commit>`, plus the triplet and the MSVC toolset version on Windows | `ffmpeg (<os>)` on a miss |
 | dx | `dioxus-cli-<os>-<version>` | the first job that misses |
-| Rust (`Swatinem/rust-cache`): registry and `target`, including the ggml build of whisper-rs-sys | `v0-rust-<cache-key>-<job id>-<os>-<arch>-<environment hash>-<lockfile hash>`. The cache key holds the variant, `GGML_*`, CUDA and Vulkan versions, `crt-static` and the CMake generator on Windows. The environment hash covers the installed Rust toolchains and `CARGO*` variables, the lockfile hash `Cargo.lock` and the manifests. | `develop` only, by the jobs in the table below. Jobs on other refs restore `develop`'s cache. |
-| Compiler cache (ccache): the C, C++ and CUDA objects of ggml | `ccache-<os>[-<scope>]-v1-<run id>-<run attempt>`, one family per OS, two on Windows (`whisper`, `transcribe`) | the writer job of each family, on `develop`, see [Compiler cache](#compiler-cache) |
+| Rust (`Swatinem/rust-cache`): registry and `target`, including the ggml build of transcribe-cpp-sys | `v0-rust-<cache-key>-<job id>-<os>-<arch>-<environment hash>-<lockfile hash>`. The cache key holds the variant, `GGML_*`, CUDA and Vulkan versions, `crt-static` and the CMake generator on Windows. The environment hash covers the installed Rust toolchains and `CARGO*` variables, the lockfile hash `Cargo.lock` and the manifests. | `develop` only, by the jobs in the table below. Jobs on other refs restore `develop`'s cache. |
+| Compiler cache (ccache): the C, C++ and CUDA objects of ggml | `ccache-<os>-v1-<run id>-<run attempt>`, one family per OS | the writer job of each family, on `develop`, see [Compiler cache](#compiler-cache) |
 
 The vcpkg and dx keys are exact, so they never pile up. The Rust keys change with every lockfile or toolchain change; each change would leave a second entry next to the old one. The compiler cache keys are unique per run on purpose: the writer saves the new entry first and then deletes the older ones of its family.
 
 ### Rust cache families
 
-A family is the set of Rust entries that differ only by the two trailing hashes. Each one holds one entry at steady state. Sizes are as listed by `gh cache list` (GiB). The times are a job without and with its cache.
+A family is the set of Rust entries that differ only by the two trailing hashes. Each one holds one entry at steady state. Sizes are as listed by `gh cache list` (GiB). The times are a job without and with its cache. The sizes and times were measured while the binaries also linked whisper.cpp's ggml; they have not been measured since.
 
 | Job | Family size | Without / with cache |
 |---|---|---|
@@ -127,7 +127,7 @@ CI is pinned to one Rust version, the `toolchain` default of `.github/actions/se
 
 ## Compiler cache
 
-Compiling ggml (C, C++ and CUDA, inside the `whisper-rs-sys` build script) is the only expensive part of a cold build. The Rust caches already hold the result, but only as a whole: a new `Cargo.lock` hash, a Rust bump or a changed key starts them over, and the Linux jobs each store their own copy of nearly the same objects. ccache stores the compiled objects by content in a local directory that `actions/cache` saves and restores, so the objects survive those changes and are shared between jobs.
+Compiling ggml (C, C++ and CUDA, inside the `transcribe-cpp-sys` build script) is the only expensive part of a cold build. The Rust caches already hold the result, but only as a whole: a new `Cargo.lock` hash, a Rust bump or a changed key starts them over, and the Linux jobs each store their own copy of nearly the same objects. ccache stores the compiled objects by content in a local directory that `actions/cache` saves and restores, so the objects survive those changes and are shared between jobs.
 
 | Step | Where | What it does |
 |---|---|---|
@@ -136,15 +136,15 @@ Compiling ggml (C, C++ and CUDA, inside the `whisper-rs-sys` build script) is th
 
 ### How cmake reaches ccache
 
-- `whisper-rs-sys` forwards every `CMAKE_*`, `GGML_*` and `WHISPER_*` environment variable to cmake as `-D`. cmake also initialises `CMAKE_<LANG>_COMPILER_LAUNCHER` from the environment. The action exports `CMAKE_C_COMPILER_LAUNCHER`, `CMAKE_CXX_COMPILER_LAUNCHER` and `CMAKE_CUDA_COMPILER_LAUNCHER` as `ccache`. No dependency is patched. Because cmake reads the environment itself, the nested `vulkan-shaders-gen` build inherits it too.
-- ggml's own hook (`GGML_CCACHE`) switches itself off when a launcher is set, so the explicit variables are the only mechanism. The hosted images ship neither ccache nor sccache.
+- cmake initialises `CMAKE_<LANG>_COMPILER_LAUNCHER` from the environment, which is how the launcher reaches the cmake build that `transcribe-cpp-sys` runs; the crate itself forwards only `TRANSCRIBE_CMAKE_ARGS` and `CMAKE_ARGS`. The action exports `CMAKE_C_COMPILER_LAUNCHER`, `CMAKE_CXX_COMPILER_LAUNCHER` and `CMAKE_CUDA_COMPILER_LAUNCHER` as `ccache`. No dependency is patched. Because cmake reads the environment itself, the nested `vulkan-shaders-gen` build inherits it too. That ccache serves this build on a runner has not been shown yet: read the hit counts of the first runs.
+- ggml's own hook (`GGML_CCACHE`) is turned off by `TRANSCRIBE_CMAKE_ARGS` in `.cargo/config.toml`, so a ccache on a developer's `PATH` is not picked up and the explicit variables are the only mechanism. The hosted images ship neither ccache nor sccache.
 - The Makefile and Ninja generators honour the launchers, for all three languages. The Visual Studio generator does not, which is another reason the Windows jobs stay on Ninja.
 - Rust crates never go through ccache: there is no `RUSTC_WRAPPER`. `SCCACHE_DISABLE` in `.cargo/config.toml` is not read by anything (sccache has no such variable). Cargo's `[env]` does not override a variable that is already set unless `force = true`, and the switch does not rely on it.
 - The cache is turned on by environment variables of the CI job only. A developer build never sees them.
 
 ### Why ccache and not sccache
 
-ccache rewrites the absolute paths under `CCACHE_BASEDIR` to paths relative to the compiler's working directory before it hashes them and runs the compiler. ggml's build tree and its source copy both sit under cargo's `OUT_DIR` (`target/<profile>/build/whisper-rs-sys-<hash>/out`). The `<hash>`, the profile directory (`release`, `r`) and any `--target` directory differ between jobs and change with `Cargo.lock` or Rust bumps, but the relative paths from the build directory do not, so the keys do not depend on them. `__FILE__` matters here: `GGML_ABORT` in `ggml.h` expands it into the preprocessed text of every file that asserts, and the CUDA error macros in `common.cuh` do too. sccache only strips a base directory prefix from what it hashes. A probe on this repository's toolchain (cmake, Ninja, `cl`, nvcc 13.5) hit across two different directories when the sources did not use `__FILE__` and missed all of them as soon as they did.
+ccache rewrites the absolute paths under `CCACHE_BASEDIR` to paths relative to the compiler's working directory before it hashes them and runs the compiler. ggml's build tree sits under cargo's `OUT_DIR` (`target/<profile>/build/transcribe-cpp-sys-<hash>/out`). The `<hash>`, the profile directory (`release`, `r`) and any `--target` directory differ between jobs and change with `Cargo.lock` or Rust bumps, but the relative paths from the build directory do not, so the keys do not depend on them. `__FILE__` matters here: `GGML_ABORT` in `ggml.h` expands it into the preprocessed text of every file that asserts, and the CUDA error macros in `common.cuh` do too. sccache only strips a base directory prefix from what it hashes. A probe on this repository's toolchain (cmake, Ninja, `cl`, nvcc 13.5) hit across two different directories when the sources did not use `__FILE__` and missed all of them as soon as they did.
 
 | OS | Tool | Notes |
 |---|---|---|
@@ -166,9 +166,9 @@ ccache is a pinned download from the release page, checked against a SHA-256 in 
 
 ### What is cached
 
-- Cached: every `.c`, `.cpp` and `.cu` compilation of ggml and whisper.cpp, including the generated `ggml-vulkan` shader sources (a compile of an array).
+- Cached: every `.c`, `.cpp` and `.cu` compilation of ggml and transcribe.cpp, including the generated `ggml-vulkan` shader sources (a compile of an array).
 - Not cached: linking and archiving, the `glslc` and `vulkan-shaders-gen` steps that generate those shader sources, the Metal library (embedded, not compiled at build time) and anything ccache calls uncacheable, which the statistics list.
-- On Windows, ccache with `cl` and nvcc served 59 of 403 compilations from the cache of a run with a different MSVC toolset, all through the preprocessed mode. Whether it serves `transcribe-cpp-sys` across jobs depends on its build directory, `%LOCALAPPDATA%\tcs\<hash of OUT_DIR>`, being the same in the preparing and the consuming job. Compare the `OUT_DIR` of `transcribe-cpp-sys` in both logs.
+- On Windows `transcribe-cpp-sys` builds through `%LOCALAPPDATA%\tcs\<hash of OUT_DIR>`, which is outside `CCACHE_BASEDIR`. Whether ccache serves it across jobs depends on that path being the same in the preparing and the consuming job. Compare the `OUT_DIR` of `transcribe-cpp-sys` in both logs.
 
 ### Which jobs share objects
 
@@ -179,15 +179,15 @@ A key covers the compiler binary, the arguments (defines included), the preproce
 | `ggml-base`, `ggml-cpu` | every job of one OS (Linux: cpu, vulkan, cuda, all, desktop) | expected identical: `GGML_NATIVE=OFF` and the same flags everywhere |
 | CUDA (`ggml-cuda`, about 160 files) | `cli (linux, all)` and `desktop (linux, all)`; `cli (windows, cuda-vulkan)`, `desktop (windows, cuda-vulkan)` and the manual `cuda` CLI | `cli (linux, cuda)` passes `GGML_CUDA_NO_VMM=OFF`, `all` and `desktop` pass `ON`, which is a define on every CUDA command line. The Linux `cuda` job restores the cache but gets no CUDA hits from it and adds none. |
 | Vulkan | every job with Vulkan | nothing |
-| `ggml` (backend registry), `whisper.cpp` | jobs with the same backend set | `GGML_USE_CUDA` and `GGML_USE_VULKAN` are public defines |
+| `ggml` (backend registry), `libtranscribe` | jobs with the same backend set | `GGML_USE_CUDA` and `GGML_USE_VULKAN` are public defines |
 | everything on macOS | `cli (macos, metal)` and `desktop (macos, metal)`; `ggml-base` and `ggml-cpu` also `cli (macos, cpu)` | `GGML_METAL` |
 
 `--profile r` on the Windows desktop job and the `dx` target directory only change `OUT_DIR`, which the base directory removes. Whether `dx` passes anything else to cmake is unproven, so check the hit rate of the desktop jobs in the first run.
 
 ### Single writer
 
-- Exactly one job per family saves: `cli (linux, all)`, `cli (macos, metal)` and, on Windows, `ggml (windows, whisper)` and `ggml (windows, transcribe)`, each with the `scope` of its name. Every other job restores only; the Windows CLI and desktop jobs restore both families into one directory. One writer cannot overwrite another's objects, and the entry does not depend on which job finishes first.
-- Key: `ccache-<os>[-<scope>]-v1-<run id>-<run attempt>`. The restore key is the prefix up to the run id, so a lockfile, Rust or configuration change never misses. Change `v1` in `setup-compiler-cache` to start the cache over.
+- Exactly one job per family saves: `cli (linux, all)`, `cli (macos, metal)` and, on Windows, `ggml (windows)`. Every other job restores only. One writer cannot overwrite another's objects, and the entry does not depend on which job finishes first.
+- Key: `ccache-<os>-v1-<run id>-<run attempt>`. The restore key is the prefix up to the run id, so a lockfile, Rust or configuration change never misses. Change `v1` in `setup-compiler-cache` to start the cache over.
 - The writer saves only on `develop`, whatever the outcome of the job, when the statistics show a miss, meaning something was added. A build cut short by its step time limit therefore keeps its objects, and the next run resumes from them. A run that only hits keeps the existing entry and its age.
 - After the save, `scripts/prune-rust-caches.sh compiler-cache` deletes the other entries of the family, only if it can list the new one. `prune caches` (`superseded`) clears any leftover.
 - A run cold in ccache but warm in the Rust cache compiles no ggml at all, so it never fills the compiler cache. To seed it, delete the writer's Rust cache entry (`gh cache delete`) and re-run: that cold run compiles ggml and saves the first entry.
@@ -215,38 +215,35 @@ With the Rust families at 6.6 GiB and about 1 GiB for the three entries (a guess
 
 ### Shrinking the Rust caches
 
-Off by default. The Rust caches hold the ggml build tree a second time. With `PURR_SHRINK_RUST_CACHE: "on"`, the jobs marked `shrink` (the Linux `all` CLI and desktop, the macOS Metal CLI and desktop, the Windows `cuda-vulkan` CLI and desktop) delete the whole `target/**/build/whisper-rs-sys-*` and `target/**/.fingerprint/whisper-rs-sys-*` directories with `scripts/drop-ggml-build.sh` just before rust-cache saves, on `develop` after a successful job.
+Off by default. The Rust caches hold the ggml build tree a second time. With `PURR_SHRINK_RUST_CACHE: "on"`, the jobs marked `shrink` (the Linux `all` CLI and desktop, the macOS Metal CLI and desktop, the Windows `cuda-vulkan` CLI and desktop) delete the whole `target/**/build/transcribe-cpp-sys-*` and `target/**/.fingerprint/transcribe-cpp-sys-*` directories with `scripts/drop-ggml-build.sh` just before rust-cache saves, on `develop` after a successful job.
 
 - Both directories have to go. Cargo reads `.fingerprint/<package>-<hash>` to decide whether a build script is fresh, and a fresh one is not run: cargo replays `build/<package>-<hash>/output`. Removing only the build tree would link against missing libraries. With the fingerprint gone, cargo runs the build script again on the next run, whose cmake commands then hit ccache.
-- The cost is a cmake configure, bindgen, the link and a rebuild of `whisper-rs-sys` on every run, a few minutes per job, instead of a cold ggml build only when a Rust cache is lost.
+- The cost is a cmake configure, the link and a rebuild of `transcribe-cpp-sys` on every run, a few minutes per job, instead of a cold ggml build only when a Rust cache is lost.
 - It is only safe while the ccache entry holds those objects. Jobs whose objects the writer does not produce (the Linux `cuda` and `vulkan` CLIs) are not marked. If the ccache entry is lost, the next run of a shrunk job compiles ggml cold, as it did before any cache.
 - The job summary lists the removed directories and their uncompressed size. The saved cache space is what `gh cache list` shows for the families before and after.
 
-## transcribe.cpp, the second ggml
+## transcribe.cpp
 
-The `transcribe` feature of `purr-cli` and `purr-app` adds `purr-engine-transcribe`, whose `transcribe-cpp-sys` builds a second, separate ggml (`dynamic-backends`: `transcribe.dll` or `libtranscribe.so`, `ggml`, `ggml-base`, one CPU module per instruction set tier and one module per GPU backend whose cargo feature the binary has: `vulkan`, `cuda` and `metal` are forwarded by `purr-cli` and `purr-app` to the engine crate when `transcribe` is on). The crate is a workspace member, so any workspace-wide command compiles transcribe.cpp whether or not a binary asks for the feature.
+`purr-engine-transcribe` is the engine of every binary. Its `transcribe-cpp-sys` builds transcribe.cpp and ggml with `dynamic-backends`: `transcribe.dll` or `libtranscribe.so`, `ggml`, `ggml-base`, one CPU module per instruction set tier and one module per GPU backend whose cargo feature the binary has (`vulkan`, `cuda`, `metal`). Every package therefore ships a folder of libraries next to the binary.
 
-| Job | Artifact | With `transcribe` |
+| Job | Artifact | Libraries |
 |---|---|---|
-| `test (linux)` | none | the workspace build compiles the crate and runs its tests. Two steps then build a CLI with the feature: one checks that `purr sys --json` lists the engine with a device shared with whisper.cpp, the other that the two engines keep their own ggml (see [Linux](#linux)) |
-| `cli (windows, cpu)` | `purr-dev-cli-windows-x64-cpu` | delay-load check, start check on the executable alone and next to the libraries, `stage-transcribe-runtime.ps1` |
-| `cli (windows, cuda-vulkan)` | `purr-cli-windows-x64-cuda-vulkan`, a release asset | the same with `-Backends cuda, vulkan`, so the engine is built with both backends and the zip carries fourteen libraries (the twelve of the CPU build, `ggml-vulkan.dll` and `ggml-cuda.dll`); two more checks: each module imports only the GPU runtime (`check-windows-imports.ps1 -Module`), and `purr sys` still exits 0 and loads the engine with a Vulkan loader that is not a library and without the CUDA runtime (`check-windows-sys.ps1 -ExpectTranscribeBackends`) |
-| `cli (linux, vulkan)` | `purr-cli-linux-x64-vulkan`, a release asset | built with `transcribe` and Vulkan; the install tree `lib` of `transcribe-cpp-sys` is copied to `lib` next to the binary, the CLI is run in a bare Ubuntu image, and `purr sys --json` must list the engine with a CPU and no Vulkan device |
-| `desktop (windows, cuda-vulkan)` | `purr-desktop-windows-x64-cuda-vulkan`, a release asset | off. `PURR_DESKTOP_TRANSCRIBE` at the top of the job turns on the installer and portable archive packaging described below |
-| `cli (macos, cpu)` | `purr-dev-cli-macos-arm64-cpu` | libraries copied to `lib`, `@executable_path/lib` added as rpath, `purr sys --json` check |
-| `cli (macos, metal)` | `purr-cli-macos-arm64-metal`, a release asset | the same, built with `metal,transcribe`; the step also fails when `lib` holds no `libggml-metal*` module. The runner may have no Metal device, so a device is not required |
+| `test (linux)` | none | the workspace build compiles the crate and runs its tests; a last step builds the CLI and checks that `purr sys --json` lists the engine with a device |
+| `cli (windows, cpu)` | `purr-dev-cli-windows-x64-cpu` | `stage-transcribe-runtime.ps1`, delay-load check, start check on the executable alone and next to the libraries |
+| `cli (windows, cuda-vulkan)` | `purr-cli-windows-x64-cuda-vulkan`, a release asset | the same with `-Backends cuda, vulkan` (fourteen libraries); two more checks: each module imports only the GPU runtime (`check-windows-imports.ps1 -Module`), and `purr sys` still exits 0 and loads the engine with a Vulkan loader that is not a library and without the CUDA runtime (`check-windows-sys.ps1 -ExpectTranscribeBackends`) |
+| `cli (linux, cpu \| vulkan \| cuda \| all)` | `purr-cli-linux-x64-*`, release assets | the install tree `lib` of `transcribe-cpp-sys` is copied to `lib` next to the binary; the CUDA variants add the cuBLAS and CUDA runtime libraries the CUDA module needs; the portable variants run in a bare Ubuntu image, where `purr sys --json` must list the engine with a CPU and no Vulkan device |
+| `desktop (linux, all)` | `.deb`, `.AppImage` | the libraries and the CUDA runtime go to `usr/lib/purr-desktop` of the `.deb`. The AppImage step is allowed to fail, and it fails rather than ship an AppImage without the backend modules, which nothing links |
+| `desktop (windows, cuda-vulkan)` | `purr-desktop-windows-x64-cuda-vulkan`, a release asset | installer and portable archive, see below |
+| `cli (macos, cpu \| metal)` | `purr-cli-macos-arm64-metal`, a release asset | libraries copied to `lib`, `@executable_path/lib` added as rpath, `purr sys --json` check; the Metal job fails when `lib` holds no `libggml-metal*` module. The runner may have no Metal device |
+| `desktop (macos, metal)` | `.dmg` | the libraries go to `Contents/Frameworks` of the app, which is signed ad hoc again and put into a new disk image |
 
-Not built with it, and left as they were: the Linux `cpu`, `cuda` and `all` CLIs, the Linux desktop, the macOS desktop, `web`, and the single-backend Windows CLIs of a manual run. The Linux CUDA module (`libggml-cuda.so`) would add a CUDA arch list of ggml's own to the default Linux package, which is why only the Vulkan CLI carries the engine on Linux; the desktop packages have no verified layout for the libraries.
+### Who installs these archives
 
-#### Who installs these archives
+The Homebrew formula installs the macOS archive with `libexec.install Dir["*"]` and `bin.write_exec_script`. The Linux formulae and the Scoop manifests use the `vulkan`, `all` and `cuda-vulkan` archives, and keep the folders together. None of this was run through `brew` or `scoop`.
 
-The Homebrew formula installs the macOS archive (`cli (macos, metal)`, now with a `lib` folder) with `libexec.install Dir["*"]` and `bin.write_exec_script`; before, it installed `purr` alone, which would no longer start. The Linux formula and the Scoop manifests use the `all` and `cuda-vulkan` archives. The `cli (linux, vulkan)` archive is a plain download. None of this was run through `brew` or `scoop`.
+### What the GPU modules cost the jobs
 
-#### What the GPU modules cost the jobs
-
-- `ggml (windows, transcribe)` compiles the CUDA and the Vulkan modules of transcribe.cpp, and `cli (windows, cuda-vulkan)` links them. Measured on the 32-thread development machine with the Visual Studio generator, `transcribe-cpp-sys` with `cuda` took 16 minutes, with `vulkan` a few minutes (a `cargo check` of the engine crate that built it finished in 2.5 minutes in all). The runner has 4 cores and the job builds with Ninja, so expect roughly the CUDA time of the whisper.cpp build again (about 30 minutes cold) on a run whose Rust cache misses. `transcribe-cpp-sys` runs with `-DGGML_CCACHE=OFF`, so ccache does not serve it. The Rust cache of the job holds the build once the key `...-transcribe-backends-...` is saved on `develop`.
-- `cli (linux, vulkan)` and `cli (macos, metal)` gain a transcribe.cpp build each: the Vulkan module compiles its shaders with `glslc` (a few minutes on the development machine), Metal embeds its library.
-- No job was added.
+- `ggml (windows)` compiles the CUDA and the Vulkan modules, and `cli (windows, cuda-vulkan)` links them. Measured on the 32-thread development machine with the Visual Studio generator, `transcribe-cpp-sys` with `cuda` took 16 minutes, with `vulkan` a few minutes. The runner has 4 cores and the job builds with Ninja; a cold run has not been timed there.
 - `ggml-cuda.dll` is 148 MB. With `PURR_SPLIT_CUDA_RUNTIME: "true"` (the setting) it ships in the runtime pack with the cuBLAS libraries, not in the Windows CLI zip or the portable zip; with `"false"` it would ship in both.
 
 ### Windows packaging
@@ -256,39 +253,24 @@ The Homebrew formula installs the macOS archive (`cli (macos, metal)`, now with 
 - `-Destination <dir>` with one of three sources copies exactly those files: `-CargoMessages <file>` (the JSON of `cargo build --message-format=json-render-diagnostics`, from which it takes the `out_dir` of the `transcribe-cpp-sys` build script and reads `out\bin`), `-BuildDirectory <profile dir>` (looks for exactly one `build\transcribe-cpp-sys-*\out\bin` that holds `transcribe.dll`, for the desktop job where `dx` runs cargo) or `-Source <dir>`. It fails when a file is missing or when the source holds another `transcribe*.dll` or `ggml*.dll` (a new tier upstream), and it deletes unlisted ones from the destination.
 - The libraries are not taken from the profile folder (`D:\t\release`). The build script copies them there only when it runs, and on a warm Rust cache it is fresh and does not: cargo replays its output. Its `out\bin` is inside `build`, which the cache keeps. Measured locally: after deleting `target\debug\transcribe.dll` a no-op `cargo build` did not bring it back, while cargo still reported the build script's `out_dir`.
 - `-Check <directory or zip>` fails unless the files are there and no other transcribe.cpp library is.
-- The CLI job writes cargo's messages to `$RUNNER_TEMP\cargo-messages.jsonl`, stages into `artifacts\cli` and checks it. The release zips are made from that folder by `scripts/package-release-assets.sh`, which fails if a Windows CLI folder that holds `transcribe.dll` yields a zip without it.
-- The NSIS installer has no list of DLLs. `[bundle] resources` of `crates/purr-app/Dioxus.toml` names the thirteen files (the CPU build's twelve and `ggml-vulkan.dll`; the CUDA module is staged to `dist-runtime-cuda` and not installed) as `dist-runtime/<name>.dll`, relative to the directory `dx` runs in (the workspace root); a missing file is only a warning, and the NSIS template installs every resource next to `purr-app.exe`. The libraries do not exist before the build, so with the switch on the job runs `dx bundle` once, stages `$CARGO_TARGET_DIR\r` into `dist-runtime`, runs `dx bundle` again (cargo has nothing to do) and checks the `_staging` folder that `dx` leaves in its bundle directory. The portable archive is staged and checked the same way.
+- The CLI job writes cargo's messages to `$RUNNER_TEMP\cargo-messages.jsonl`, stages into `artifacts\cli` and checks it. The release zips are made from that folder by `scripts/package-release-assets.sh`, which fails if a Windows CLI zip lacks `transcribe.dll`.
+- The NSIS installer has no list of DLLs. `[bundle] resources` of `crates/purr-app/Dioxus.toml` names the thirteen files (the CPU build's twelve and `ggml-vulkan.dll`; the CUDA module is staged to `dist-runtime-cuda` and not installed) as `dist-runtime/<name>.dll`, relative to the directory `dx` runs in (the workspace root); a missing file is only a warning, and the NSIS template installs every resource next to `purr-app.exe`. The libraries do not exist before the build, so the job runs `dx bundle` once, stages `$CARGO_TARGET_DIR\r` into `dist-runtime`, runs `dx bundle` again (cargo has nothing to do) and checks the `_staging` folder that `dx` leaves in its bundle directory. The portable archive is staged and checked the same way.
 
 ### Cache hygiene
 
-- The Rust cache keys name the ggml configuration by hand. A job that starts building transcribe.cpp must change its key: the lockfile and environment hashes are the same with and without the feature, so the old entry would be an exact hit, nothing would be saved, and every run would build transcribe.cpp cold. `cli (windows, cpu)` and `cli (windows, cuda-vulkan)` add `-transcribe-backends` from their matrix entry, the desktop job from its switch, `cli (linux, vulkan)` and `cli (macos, *)` add `-transcribe`. The family pruning only deletes entries of a family that has a newer one, so the first run on `develop` after a key change leaves the old entry; delete it with `gh cache list` and `gh cache delete`.
+- The Rust cache keys name the ggml configuration by hand.
 - `rust-cache` hashes `Cargo.lock`, so a new `transcribe-cpp-sys` version changes the lockfile hash like any other crate. A restored `target` may still hold older `transcribe-cpp-sys-<hash>` directories; cargo's fingerprint decides what rebuilds.
-- `scripts/drop-ggml-build.sh` removes the `build` and `.fingerprint` directories of both `whisper-rs-sys` and `transcribe-cpp-sys`. A shrinking job that builds transcribe.cpp therefore compiles it again on every run: about 100 MB uncompressed of build tree per CPU build, a few minutes on four cores. `PURR_SHRINK_RUST_CACHE` is off.
-- `whisper-rs-sys` forwards every `CMAKE_*`, `GGML_*` and `WHISPER_*` variable to cmake. `transcribe-cpp-sys` forwards none of them, only `TRANSCRIBE_CMAKE_ARGS` and `CMAKE_ARGS`: `GGML_NATIVE`, `GGML_CUDA_NO_VMM`, `GGML_CPU_ARM_ARCH`, `CFLAGS` aside, and the CMake runtime library settings of `.cargo/config.toml` do not reach it. Its dynamic backends force `GGML_NATIVE=OFF` themselves. cmake itself reads `CMAKE_<LANG>_COMPILER_LAUNCHER` and `CMAKE_GENERATOR*` from the environment, which is how ccache and Ninja would reach it (unproven). `.cargo/config.toml` sets `TRANSCRIBE_CMAKE_ARGS=-DGGML_CCACHE=OFF` so a ccache on a developer's `PATH` is not picked up.
-- `%LOCALAPPDATA%\tcs\<hash>`: `transcribe-cpp-sys` builds through a junction there to stay under `MAX_PATH`, the hash being derived from `OUT_DIR`. The build script creates the junction when it runs and nothing needs to restore it: the real files live in `OUT_DIR`, inside the Rust cache. The path is outside `CCACHE_BASEDIR` (`D:\t`), so its objects hit ccache only while `OUT_DIR` does not change, which it does not between runs of one job on one lockfile. Each of the nine CPU tiers compiles the ggml CPU sources again.
-- The compiler cache is one entry per family, capped at 2 GiB (1 GiB on macOS). Windows has two families, so the repository cache total grows: it stood at 9.49 of 10 GiB before them. Read `cache size` in the first summaries and lower a cap if GitHub starts evicting the Rust caches.
-- Two `cargo` invocations with different profiles or features build `transcribe-cpp-sys` twice (two `out` directories of about 100 MB): running `cargo test -p purr-engine-transcribe` after `cargo build -p purr-cli --features transcribe` rebuilt it on a developer machine. `test (linux)` runs clippy, nextest and a `cargo build` with the feature, so it may build it up to three times; whether those share a unit is not validated. The job is where the crate is meant to be tested, so the cold build stays there; the alternative is `--exclude purr-engine-transcribe` from clippy and nextest and a single job that tests the engine.
-
-### Linux
-
-`libggml.so` and `libggml-base.so` export `ggml_*` symbols, and so did the executable: the static ggml of whisper.cpp ended up in its dynamic symbol table because a shared library linked in the same step references those names. The dynamic linker then bound the calls of `libtranscribe.so` and `libggml-base.so` to the executable's copy (`LD_DEBUG=bindings` showed 11 symbols of `libtranscribe.so` resolved to `purr`), so transcribe.cpp ran on whisper.cpp's ggml and its backend registry. `purr-delayload` now passes `-Wl,--exclude-libs,ALL` for a Linux binary built with `transcribe`, which keeps archive symbols out of the dynamic table. Measured on a debug build in WSL (Ubuntu 26.04, GNU ld 2.46): no `ggml_`/`gguf_` symbol in `nm -D purr`, every binding of `libtranscribe.so` goes to `libggml.so` or `libggml-base.so`, and a Parakeet and a Whisper run of `samples/jfk.wav` both transcribe it.
-
-The `test (linux)` step "The two engines keep their own ggml" fails if `nm -D` lists a ggml or gguf symbol in the executable, or if `LD_DEBUG=bindings` shows a transcribe.cpp library bound to the executable. Its two checks were run on that build and on a two-file C reproduction that has the problem.
-
-The library folder to put on `LD_LIBRARY_PATH` is the install tree `lib` under the `out_dir` of the `transcribe-cpp-sys` build script, which also holds the backend modules; the steps read the `out_dir` from cargo's JSON messages. The build tree (`out/build/src`) holds only `libtranscribe.so`; the old step found that folder with `find`, got no backend module and passed on whatever the executable's ggml registered.
+- `transcribe-cpp-sys` forwards only `TRANSCRIBE_CMAKE_ARGS` and `CMAKE_ARGS` to cmake: `GGML_NATIVE`, `GGML_CUDA_NO_VMM`, `GGML_CPU_ARM_ARCH` and `CFLAGS` aside, the `GGML_*` variables of the jobs do not reach it. Its dynamic backends force `GGML_NATIVE=OFF` themselves. cmake itself reads `CMAKE_<LANG>_COMPILER_LAUNCHER` and `CMAKE_GENERATOR*` from the environment.
+- `%LOCALAPPDATA%\tcs\<hash>`: `transcribe-cpp-sys` builds through a junction there to stay under `MAX_PATH`, the hash being derived from `OUT_DIR`. The build script creates the junction when it runs and nothing needs to restore it: the real files live in `OUT_DIR`, inside the Rust cache. Each of the nine CPU tiers compiles the ggml CPU sources again.
+- Two `cargo` invocations with different profiles or features build `transcribe-cpp-sys` twice (two `out` directories of about 100 MB). `test (linux)` runs clippy, nextest and a `cargo build`, so it may build it up to three times; whether those share a unit is not validated.
 
 ### macOS
 
-Not verified; nothing here has run on a Mac. Two risks from reading the build scripts:
-
-- `CFLAGS` and `CXXFLAGS` (`-march=armv8.2-a+crypto+noi8mm` in the jobs) reach every cmake build through the `cmake` crate, transcribe.cpp's too, while `GGML_CPU_ARM_ARCH` does not (`transcribe-cpp-sys` forwards only `TRANSCRIBE_CMAKE_ARGS`). Which flags ggml's CPU module then compiles with was not read out of a build log, so whether it lacks the dot-product kernels that whisper.cpp gets is unknown. If a Mac run shows it matters, pass `TRANSCRIBE_CMAKE_ARGS=-DGGML_CCACHE=OFF -DGGML_CPU_ARM_ARCH=armv8.2-a+dotprod+fp16` in the step (the step's value replaces the one of `.cargo/config.toml`).
-- The symbol clash of the Linux section does not apply to Mach-O two-level namespaces: each image binds to the dylib it was linked against.
-
-The step that copies the libraries now takes them from `lib` under the build script's `out_dir` (read from cargo's JSON messages) and copies links and files alike, because the backend modules are not `.dylib` files.
+Not verified; nothing here has run on a Mac. `CFLAGS` and `CXXFLAGS` (`-march=armv8.2-a+crypto+noi8mm` in the jobs) reach every cmake build through the `cmake` crate, while `GGML_CPU_ARM_ARCH` does not reach transcribe.cpp. Which flags ggml's CPU module then compiles with was not read out of a build log. If a Mac run shows it matters, pass `TRANSCRIBE_CMAKE_ARGS=-DGGML_CCACHE=OFF -DGGML_CPU_ARM_ARCH=armv8.2-a+dotprod+fp16` in the step (the step's value replaces the one of `.cargo/config.toml`).
 
 ### What is not validated
 
-Nothing in the workflow edits has run on a runner. Validated on this Windows machine: the staging script (a debug build: staging from the cargo messages, from the build directory and from a folder, a check run and the failure cases), `check-windows-imports.ps1` and `check-windows-sys.ps1 -ExpectTranscribe` against the staged CLI folder, the Linux link fix and its checks in WSL. Not validated: every step of `build.yml` and `ci.yml` as a workflow; the release build and the CUDA and Vulkan variants; the NSIS and portable steps of the desktop job (a local `dx bundle` was not run); `scripts/package-release-assets.sh` with a transcribe archive; the macOS steps; the cache key changes and their pruning.
+No step of `build.yml` or `ci.yml` has run on a runner with these edits. The Linux and macOS packaging steps, the second `dx bundle` of the Windows desktop job, the CUDA jobs on Linux and `scripts/package-release-assets.sh` have only been read.
 
 ## Running one variant by hand
 
@@ -302,10 +284,10 @@ Nothing in the workflow edits has run on a runner. Validated on this Windows mac
 
 1. `ffmpeg (*)`: each one finishes in seconds on a cache hit.
 2. `cli (windows, cuda-vulkan)`, step `Install CUDA`: the components download, the checksums match, `nvcc --version` prints 13.5, and the customizations are copied to `...\18\Enterprise\MSBuild\Microsoft\VC\v180\BuildCustomizations`.
-3. The same job's build gets through whisper-rs-sys with Ninja. That proves CMake found nvcc and cl from the `cc` environment. If it fails, apply the generator fallback above.
+3. The same job's build gets through transcribe-cpp-sys with Ninja. That proves CMake found nvcc and cl from the `cc` environment. If it fails, apply the generator fallback above.
 4. `Prepare CLI artifact` finds `cudart64_13.dll`, `cublas64_13.dll` and `cublasLt64_13.dll` under `bin\x64`.
 5. `setup-msvc` prints Visual Studio 18 and passes the libclang check. Then the import and start checks pass.
-6. `cli (linux, cuda | all)`: the `Install CUDA` step lists `/usr/local/cuda/lib64/stubs/libcuda.so` and `libculibos.a`.
+6. `cli (linux, cuda | all)`: the `Install CUDA` step prints `nvcc --version`, and the CUDA module of transcribe.cpp builds, which no job did on Linux before.
 7. `web`: builds without FFmpeg or the GTK packages.
 8. `test (linux)`: passes. If it fails for environment reasons, it is new coverage, not a regression.
 9. Second run on `develop`: the Windows rust-cache step restores a multi-GB entry, not about 165 MB, and the CUDA builds take minutes instead of about 30.
@@ -315,13 +297,14 @@ Nothing in the workflow edits has run on a runner. Validated on this Windows mac
 13. `release (canary)`: `Read the version from the built CLI` passes, the release appears as a pre-release with all assets, and at most 5 `canary-*` releases remain.
 14. `publish packages (canary)`: the tap gains `purr-canary` and `purr-app-canary`, the bucket `purr-canary` and `purr-app-canary`.
 15. `setup-compiler-cache`: prints `ccache version 4.14.2` and the configuration with `base_dir`, `hash_dir = false` and `compiler_check`. A `::warning::` that ccache could not be set up means the job built without it.
-16. In the build log of a job that compiles ggml (`whisper-rs-sys` builds verbosely), the compile commands start with `ccache` for `.c`, `.cpp` and `.cu` files. `whisper-rs-sys` is `Fresh` on a warm Rust cache and compiles nothing, so the first meaningful statistics come from a run that rebuilds ggml (see Single writer).
+16. In the build log of a job that compiles ggml (`transcribe-cpp-sys` builds verbosely), the compile commands start with `ccache` for `.c`, `.cpp` and `.cu` files. `transcribe-cpp-sys` is `Fresh` on a warm Rust cache and compiles nothing, so the first meaningful statistics come from a run that rebuilds ggml (see Single writer).
 17. First run that compiles ggml: every compiler cache summary shows 0 % hits and the writer reports `saving a new entry`. `gh cache list` gains one `ccache-<os>-v1-...` entry per OS and no older one.
 18. Run after that, with the Rust cache lost or `PURR_SHRINK_RUST_CACHE` on: the writer's table shows hits for nearly all of its files. Compare the desktop jobs' hit rates with the writer's (Linux `all`, Windows, macOS): a low rate means the jobs do not compile ggml identically. The Linux `cuda` job is expected to hit only the CPU and Vulkan objects. A Windows table with no hits at all means ccache did not cache `cl` or nvcc there.
 19. A run with the `compiler_cache` input set to `off` shows no ccache step output and no `ccache-*` cache activity.
-20. `cli (windows, cuda-vulkan)`: the step `Prepare CLI artifact` prints fourteen libraries from `stage-transcribe-runtime.ps1` with about 206 MB in total, the import check lists `transcribe.dll` under delay-loads, the module check passes for `ggml-cuda.dll` and `ggml-vulkan.dll`, and the start check passes with `-ExpectTranscribe -ExpectTranscribeBackends cuda, vulkan`. The release asset zip lists `transcribe.dll`; with the split on, `purr-runtime-cuda-windows-x64.zip` lists `ggml-cuda.dll`.
-21. `test (linux)`: the step `The two engines keep their own ggml` passes. If it fails, read `nm -D target/debug/purr | grep -E ' (ggml|gguf)_'` first.
+20. `cli (windows, cuda-vulkan)`: the step `Prepare CLI artifact` prints fourteen libraries from `stage-transcribe-runtime.ps1` with about 206 MB in total, the import check lists `transcribe.dll` under delay-loads, the module check passes for `ggml-cuda.dll` and `ggml-vulkan.dll`, and the start check passes with `-ExpectTranscribeBackends cuda, vulkan`. The release asset zip lists `transcribe.dll`; with the split on, `purr-runtime-cuda-windows-x64.zip` lists `ggml-cuda.dll`.
+21. `cli (linux, cuda | all)`: `artifacts/cli/lib` holds `libggml-cuda.so` and the cuBLAS and CUDA runtime libraries it needs, and `desktop (linux, all)` has the same under `usr/lib/purr-desktop` in the `.deb`.
 22. `cli (macos, cpu)`: `artifacts/cli/lib` holds `libtranscribe.dylib`, `libggml*.dylib` and the backend modules (they are not `.dylib` files), and `purr sys --json` lists a device for transcribe-cpp. `cli (macos, metal)`: the same, and a `libggml-metal*` module in `lib`.
-23. `gh cache list` after the first `develop` run: the Windows `cuda-vulkan` CLI has an entry whose key contains `-transcribe-backends-`, and the older ones without it or with `-transcribe-` are deleted by hand.
+23. `gh cache list` after the first `develop` run: the older Rust cache and `ccache-Windows-whisper-*` and `ccache-Windows-transcribe-*` entries are no longer restored by any job; delete them by hand.
 24. `cli (linux, vulkan)`: `artifacts/cli/lib` holds `libtranscribe.so`, `libggml*.so`, the CPU modules and `libggml-vulkan.so`; the patchelf step skips the Vulkan module on purpose; in the bare Ubuntu image `purr sys --json` lists the transcribe-cpp engine with a CPU and no Vulkan device.
-25. Turning on `PURR_DESKTOP_TRANSCRIBE`: the second `dx bundle` prints no `Resource not found` warning and the `_staging` check passes; open the installer with 7-Zip and look for the thirteen libraries (the twelve of the CPU build and `ggml-vulkan.dll`) next to `purr-app.exe`.
+25. `desktop (windows, cuda-vulkan)`: the second `dx bundle` prints no `Resource not found` warning and the `_staging` check passes; open the installer with 7-Zip and look for the thirteen libraries (the twelve of the CPU build and `ggml-vulkan.dll`) next to `purr-app.exe`.
+26. `desktop (macos, metal)`: the added step finds one `.app`, signs it and rebuilds the `.dmg`; open the app from the image on a Mac.

@@ -15,11 +15,6 @@
       "revision": "5359861c739e955e79d9a303bcbc70fb988958b1"
     },
     {
-      "id": "tinydiarize",
-      "repo": "akashmjn/tinydiarize-whisper.cpp",
-      "revision": "d44ba793fc67e509623a88a409723311fa677744"
-    },
-    {
       "id": "whisper-vad",
       "repo": "ggml-org/whisper-vad",
       "revision": "9ffd54a1e1ee413ddf265af9913beaf518d1639b"
@@ -82,8 +77,8 @@
       "languages": "any",
       "language_hint": "steers",
       "detection": "reported",
-      "timing": "word",
-      "word_scores": true,
+      "timing": "segment",
+      "word_scores": false,
       "speakers": "none",
       "input": "unbounded"
     },
@@ -95,22 +90,9 @@
       },
       "language_hint": "steers",
       "detection": "reported",
-      "timing": "word",
-      "word_scores": true,
+      "timing": "segment",
+      "word_scores": false,
       "speakers": "none",
-      "input": "unbounded"
-    },
-    "whisper-english-tdrz": {
-      "languages": {
-        "only": [
-          "en"
-        ]
-      },
-      "language_hint": "steers",
-      "detection": "reported",
-      "timing": "word",
-      "word_scores": true,
-      "speakers": "turn-markers",
       "input": "unbounded"
     },
     "qwen3-asr": {
@@ -161,7 +143,7 @@
   "models": [
     {
       "id": "tiny",
-      "engine": "whisper-cpp",
+      "engine": "transcribe-cpp",
       "format": "ggml-bin",
       "source": "whisper-cpp",
       "filename": "ggml-tiny.bin",
@@ -174,7 +156,7 @@
     },
     {
       "id": "tiny.en",
-      "engine": "whisper-cpp",
+      "engine": "transcribe-cpp",
       "format": "ggml-bin",
       "source": "whisper-cpp",
       "filename": "ggml-tiny.en.bin",
@@ -187,7 +169,7 @@
     },
     {
       "id": "tiny-q5_1",
-      "engine": "whisper-cpp",
+      "engine": "transcribe-cpp",
       "format": "ggml-bin",
       "source": "whisper-cpp",
       "filename": "ggml-tiny-q5_1.bin",
@@ -200,7 +182,7 @@
     },
     {
       "id": "tiny.en-q5_1",
-      "engine": "whisper-cpp",
+      "engine": "transcribe-cpp",
       "format": "ggml-bin",
       "source": "whisper-cpp",
       "filename": "ggml-tiny.en-q5_1.bin",
@@ -213,7 +195,7 @@
     },
     {
       "id": "tiny-q8_0",
-      "engine": "whisper-cpp",
+      "engine": "transcribe-cpp",
       "format": "ggml-bin",
       "source": "whisper-cpp",
       "filename": "ggml-tiny-q8_0.bin",
@@ -226,7 +208,7 @@
     },
     {
       "id": "tiny.en-q8_0",
-      "engine": "whisper-cpp",
+      "engine": "transcribe-cpp",
       "format": "ggml-bin",
       "source": "whisper-cpp",
       "filename": "ggml-tiny.en-q8_0.bin",
@@ -239,7 +221,7 @@
     },
     {
       "id": "base",
-      "engine": "whisper-cpp",
+      "engine": "transcribe-cpp",
       "format": "ggml-bin",
       "source": "whisper-cpp",
       "filename": "ggml-base.bin",
@@ -252,7 +234,7 @@
     },
     {
       "id": "base.en",
-      "engine": "whisper-cpp",
+      "engine": "transcribe-cpp",
       "format": "ggml-bin",
       "source": "whisper-cpp",
       "filename": "ggml-base.en.bin",
@@ -265,7 +247,7 @@
     },
     {
       "id": "base-q5_1",
-      "engine": "whisper-cpp",
+      "engine": "transcribe-cpp",
       "format": "ggml-bin",
       "source": "whisper-cpp",
       "filename": "ggml-base-q5_1.bin",
@@ -278,7 +260,7 @@
     },
     {
       "id": "base.en-q5_1",
-      "engine": "whisper-cpp",
+      "engine": "transcribe-cpp",
       "format": "ggml-bin",
       "source": "whisper-cpp",
       "filename": "ggml-base.en-q5_1.bin",
@@ -291,7 +273,7 @@
     },
     {
       "id": "base-q8_0",
-      "engine": "whisper-cpp",
+      "engine": "transcribe-cpp",
       "format": "ggml-bin",
       "source": "whisper-cpp",
       "filename": "ggml-base-q8_0.bin",
@@ -304,7 +286,7 @@
     },
     {
       "id": "base.en-q8_0",
-      "engine": "whisper-cpp",
+      "engine": "transcribe-cpp",
       "format": "ggml-bin",
       "source": "whisper-cpp",
       "filename": "ggml-base.en-q8_0.bin",
@@ -317,7 +299,7 @@
     },
     {
       "id": "small",
-      "engine": "whisper-cpp",
+      "engine": "transcribe-cpp",
       "format": "ggml-bin",
       "source": "whisper-cpp",
       "filename": "ggml-small.bin",
@@ -330,7 +312,7 @@
     },
     {
       "id": "small.en",
-      "engine": "whisper-cpp",
+      "engine": "transcribe-cpp",
       "format": "ggml-bin",
       "source": "whisper-cpp",
       "filename": "ggml-small.en.bin",
@@ -342,21 +324,8 @@
       "description": "Good accuracy"
     },
     {
-      "id": "small.en-tdrz",
-      "engine": "whisper-cpp",
-      "format": "ggml-bin",
-      "source": "tinydiarize",
-      "filename": "ggml-small.en-tdrz.bin",
-      "family": "small",
-      "profile": "whisper-english-tdrz",
-      "quantization": "f16",
-      "size_bytes": 487614184,
-      "sha256": "ceac3ec06d1d98ef71aec665283564631055fd6129b79d8e1be4f9cc33cc54b4",
-      "description": "Good accuracy, marks speaker turns"
-    },
-    {
       "id": "small-q5_1",
-      "engine": "whisper-cpp",
+      "engine": "transcribe-cpp",
       "format": "ggml-bin",
       "source": "whisper-cpp",
       "filename": "ggml-small-q5_1.bin",
@@ -369,7 +338,7 @@
     },
     {
       "id": "small.en-q5_1",
-      "engine": "whisper-cpp",
+      "engine": "transcribe-cpp",
       "format": "ggml-bin",
       "source": "whisper-cpp",
       "filename": "ggml-small.en-q5_1.bin",
@@ -382,7 +351,7 @@
     },
     {
       "id": "small-q8_0",
-      "engine": "whisper-cpp",
+      "engine": "transcribe-cpp",
       "format": "ggml-bin",
       "source": "whisper-cpp",
       "filename": "ggml-small-q8_0.bin",
@@ -395,7 +364,7 @@
     },
     {
       "id": "small.en-q8_0",
-      "engine": "whisper-cpp",
+      "engine": "transcribe-cpp",
       "format": "ggml-bin",
       "source": "whisper-cpp",
       "filename": "ggml-small.en-q8_0.bin",
@@ -408,7 +377,7 @@
     },
     {
       "id": "medium",
-      "engine": "whisper-cpp",
+      "engine": "transcribe-cpp",
       "format": "ggml-bin",
       "source": "whisper-cpp",
       "filename": "ggml-medium.bin",
@@ -421,7 +390,7 @@
     },
     {
       "id": "medium.en",
-      "engine": "whisper-cpp",
+      "engine": "transcribe-cpp",
       "format": "ggml-bin",
       "source": "whisper-cpp",
       "filename": "ggml-medium.en.bin",
@@ -434,7 +403,7 @@
     },
     {
       "id": "medium-q5_0",
-      "engine": "whisper-cpp",
+      "engine": "transcribe-cpp",
       "format": "ggml-bin",
       "source": "whisper-cpp",
       "filename": "ggml-medium-q5_0.bin",
@@ -447,7 +416,7 @@
     },
     {
       "id": "medium.en-q5_0",
-      "engine": "whisper-cpp",
+      "engine": "transcribe-cpp",
       "format": "ggml-bin",
       "source": "whisper-cpp",
       "filename": "ggml-medium.en-q5_0.bin",
@@ -460,7 +429,7 @@
     },
     {
       "id": "medium-q8_0",
-      "engine": "whisper-cpp",
+      "engine": "transcribe-cpp",
       "format": "ggml-bin",
       "source": "whisper-cpp",
       "filename": "ggml-medium-q8_0.bin",
@@ -473,7 +442,7 @@
     },
     {
       "id": "medium.en-q8_0",
-      "engine": "whisper-cpp",
+      "engine": "transcribe-cpp",
       "format": "ggml-bin",
       "source": "whisper-cpp",
       "filename": "ggml-medium.en-q8_0.bin",
@@ -486,7 +455,7 @@
     },
     {
       "id": "large-v1",
-      "engine": "whisper-cpp",
+      "engine": "transcribe-cpp",
       "format": "ggml-bin",
       "source": "whisper-cpp",
       "filename": "ggml-large-v1.bin",
@@ -499,7 +468,7 @@
     },
     {
       "id": "large-v2",
-      "engine": "whisper-cpp",
+      "engine": "transcribe-cpp",
       "format": "ggml-bin",
       "source": "whisper-cpp",
       "filename": "ggml-large-v2.bin",
@@ -512,7 +481,7 @@
     },
     {
       "id": "large-v2-q5_0",
-      "engine": "whisper-cpp",
+      "engine": "transcribe-cpp",
       "format": "ggml-bin",
       "source": "whisper-cpp",
       "filename": "ggml-large-v2-q5_0.bin",
@@ -525,7 +494,7 @@
     },
     {
       "id": "large-v2-q8_0",
-      "engine": "whisper-cpp",
+      "engine": "transcribe-cpp",
       "format": "ggml-bin",
       "source": "whisper-cpp",
       "filename": "ggml-large-v2-q8_0.bin",
@@ -538,7 +507,7 @@
     },
     {
       "id": "large-v3",
-      "engine": "whisper-cpp",
+      "engine": "transcribe-cpp",
       "format": "ggml-bin",
       "source": "whisper-cpp",
       "filename": "ggml-large-v3.bin",
@@ -551,7 +520,7 @@
     },
     {
       "id": "large-v3-q5_0",
-      "engine": "whisper-cpp",
+      "engine": "transcribe-cpp",
       "format": "ggml-bin",
       "source": "whisper-cpp",
       "filename": "ggml-large-v3-q5_0.bin",
@@ -564,7 +533,7 @@
     },
     {
       "id": "large-v3-turbo",
-      "engine": "whisper-cpp",
+      "engine": "transcribe-cpp",
       "format": "ggml-bin",
       "source": "whisper-cpp",
       "filename": "ggml-large-v3-turbo.bin",
@@ -577,7 +546,7 @@
     },
     {
       "id": "large-v3-turbo-q5_0",
-      "engine": "whisper-cpp",
+      "engine": "transcribe-cpp",
       "format": "ggml-bin",
       "source": "whisper-cpp",
       "filename": "ggml-large-v3-turbo-q5_0.bin",
@@ -590,7 +559,7 @@
     },
     {
       "id": "large-v3-turbo-q8_0",
-      "engine": "whisper-cpp",
+      "engine": "transcribe-cpp",
       "format": "ggml-bin",
       "source": "whisper-cpp",
       "filename": "ggml-large-v3-turbo-q8_0.bin",

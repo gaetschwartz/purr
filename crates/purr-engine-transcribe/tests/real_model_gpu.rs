@@ -14,6 +14,7 @@ use rstest::rstest;
 #[rstest]
 #[case::parakeet(TranscribeModel::Parakeet)]
 #[case::qwen3(TranscribeModel::Qwen3)]
+#[case::whisper(TranscribeModel::WhisperBase)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_gpu_gives_the_text_of_the_cpu_golden(#[case] model: TranscribeModel) -> TestResult {
     let path = common::model_path(model).await?;

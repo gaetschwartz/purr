@@ -27,10 +27,18 @@ impl Inventory {
     /// delay-loaded imports its backends make while registering bind to them.
     #[must_use]
     pub fn detect(engine: &dyn Engine) -> Self {
+        let mut inventory = Self::without_devices(engine);
+        inventory.devices = engine.devices();
+        inventory
+    }
+
+    /// What can be said of `engine` without its software: its build and the GPU runtime
+    /// libraries that cannot be opened.
+    pub fn without_devices(engine: &dyn Engine) -> Self {
         let dirs = search_dirs(&Environment::current());
         let missing_runtime = detect_missing(&dirs);
         Self {
-            devices: engine.devices(),
+            devices: Vec::new(),
             build: engine.build_info(),
             missing_runtime,
             runtime_dirs: dirs.into_iter().map(|dir| dir.path).collect(),

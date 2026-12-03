@@ -18,8 +18,6 @@ use strum::{Display, EnumString};
     DeserializeFromStr,
 )]
 pub enum EngineId {
-    #[strum(serialize = "whisper-cpp")]
-    WhisperCpp,
     #[strum(serialize = "transcribe-cpp")]
     TranscribeCpp,
     #[strum(serialize = "browser")]
@@ -31,8 +29,7 @@ impl EngineId {
     #[must_use]
     pub const fn formats(self) -> &'static [ModelFormat] {
         match self {
-            Self::WhisperCpp => &[ModelFormat::GgmlBin],
-            Self::TranscribeCpp => &[ModelFormat::Gguf],
+            Self::TranscribeCpp => &[ModelFormat::Gguf, ModelFormat::GgmlBin],
             Self::Browser => &[ModelFormat::Onnx],
         }
     }
@@ -41,8 +38,7 @@ impl EngineId {
     #[must_use]
     pub const fn loading(format: ModelFormat) -> Self {
         match format {
-            ModelFormat::GgmlBin => Self::WhisperCpp,
-            ModelFormat::Gguf => Self::TranscribeCpp,
+            ModelFormat::GgmlBin | ModelFormat::Gguf => Self::TranscribeCpp,
             ModelFormat::Onnx => Self::Browser,
         }
     }
@@ -51,7 +47,6 @@ impl EngineId {
     #[must_use]
     pub const fn label(self) -> &'static str {
         match self {
-            Self::WhisperCpp => "whisper.cpp engine",
             Self::TranscribeCpp => "transcribe.cpp engine",
             Self::Browser => "browser engine",
         }
@@ -68,9 +63,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn each_engine_loads_its_own_format_only() {
-        assert!(EngineId::WhisperCpp.supports(ModelFormat::GgmlBin));
-        assert!(!EngineId::WhisperCpp.supports(ModelFormat::Gguf));
+    fn each_engine_loads_its_own_formats_only() {
+        assert!(EngineId::TranscribeCpp.supports(ModelFormat::GgmlBin));
         assert!(EngineId::TranscribeCpp.supports(ModelFormat::Gguf));
         assert!(!EngineId::TranscribeCpp.supports(ModelFormat::Onnx));
         assert!(EngineId::Browser.supports(ModelFormat::Onnx));
@@ -91,8 +85,8 @@ mod tests {
             "\"transcribe-cpp\""
         );
         assert_eq!(
-            serde_json::from_str::<EngineId>("\"whisper-cpp\"").unwrap(),
-            EngineId::WhisperCpp
+            serde_json::from_str::<EngineId>("\"browser\"").unwrap(),
+            EngineId::Browser
         );
         assert!(serde_json::from_str::<EngineId>("\"vosk\"").is_err());
     }

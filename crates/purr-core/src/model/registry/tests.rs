@@ -36,14 +36,14 @@ fn manifest_json(edit: impl FnOnce(&mut serde_json::Value)) -> String {
         },
         "models": [
             {
-                "id": "alpha", "engine": "whisper-cpp", "format": "ggml-bin",
+                "id": "alpha", "engine": "transcribe-cpp", "format": "ggml-bin",
                 "source": "main", "filename": "ggml-alpha.bin",
                 "family": "tiny", "profile": "plain", "quantization": "f16",
                 "size_bytes": 10, "sha256": DIGEST_A,
                 "description": "Alpha"
             },
             {
-                "id": "beta.en-tdrz", "engine": "whisper-cpp", "format": "ggml-bin",
+                "id": "beta.en-tdrz", "engine": "transcribe-cpp", "format": "ggml-bin",
                 "source": "extra", "filename": "ggml-beta.en-tdrz.bin",
                 "family": "small", "profile": "english-turns", "quantization": "q5_1",
                 "size_bytes": 20, "sha256": DIGEST_B,
@@ -66,7 +66,7 @@ fn registry_with(edit: impl FnOnce(&mut serde_json::Value)) -> Result<Registry, 
 #[test]
 fn embedded_manifest_parses() -> Result<(), ManifestError> {
     let registry = Registry::embedded()?;
-    assert_eq!(registry.models().len(), 43);
+    assert_eq!(registry.models().len(), 42);
     assert_eq!(registry.vad().id, "silero-v6.2.0");
     assert_eq!(registry.default_model().id, "base");
     Ok(())
@@ -191,15 +191,6 @@ fn url_is_built_from_source_revision_and_filename() -> Result<(), Box<dyn std::e
 }
 
 #[test]
-fn embedded_tdrz_model_resolves_to_its_own_repository() -> Result<(), Box<dyn std::error::Error>> {
-    let registry = Registry::embedded()?;
-    let tdrz = registry.get("small.en-tdrz")?;
-    assert_eq!(tdrz.source.repo, "akashmjn/tinydiarize-whisper.cpp");
-    assert_eq!(tdrz.profile.speakers, Speakers::TurnMarkers);
-    Ok(())
-}
-
-#[test]
 fn embedded_parakeet_models_are_gguf_files_for_transcribe_cpp()
 -> Result<(), Box<dyn std::error::Error>> {
     let registry = Registry::embedded()?;
@@ -297,17 +288,6 @@ fn embedded_qwen3_asr_profile_says_the_choice_steers_and_the_text_has_no_times()
 }
 
 #[test]
-fn no_embedded_preferred_model_needs_the_transcribe_engine() -> Result<(), ManifestError> {
-    let registry = Registry::embedded()?;
-    assert!(
-        registry
-            .preferred()
-            .all(|model| model.engine == EngineId::WhisperCpp)
-    );
-    Ok(())
-}
-
-#[test]
 fn lookup_of_unknown_id_is_a_typed_error() -> Result<(), ManifestError> {
     let registry = registry_with(|_| {})?;
     let error = registry.get("gamma").err();
@@ -319,7 +299,7 @@ fn lookup_of_unknown_id_is_a_typed_error() -> Result<(), ManifestError> {
 fn attributes_are_typed() -> Result<(), Box<dyn std::error::Error>> {
     let registry = registry_with(|_| {})?;
     let beta = registry.get("beta.en-tdrz")?;
-    assert_eq!(beta.engine, EngineId::WhisperCpp);
+    assert_eq!(beta.engine, EngineId::TranscribeCpp);
     assert_eq!(beta.format, ModelFormat::GgmlBin);
     assert_eq!(beta.family, ModelFamily::Whisper(WhisperSize::Small));
     assert_eq!(beta.profile.languages, LanguageSupport::english_only());
@@ -362,13 +342,13 @@ fn rejects_unsupported_schema() {
 
 #[test]
 fn rejects_a_format_the_engine_does_not_load() {
-    let result = registry_with(|v| v["models"][1]["format"] = "gguf".into());
+    let result = registry_with(|v| v["models"][1]["format"] = "onnx".into());
     assert_eq!(
         result.err(),
         Some(ManifestError::UnsupportedFormat {
             model_id: "beta.en-tdrz".to_owned(),
-            engine: EngineId::WhisperCpp,
-            format: ModelFormat::Gguf,
+            engine: EngineId::TranscribeCpp,
+            format: ModelFormat::Onnx,
         })
     );
 }
@@ -412,7 +392,7 @@ fn rejects_the_fields_the_profile_replaced() {
 }
 
 #[test]
-fn every_embedded_model_is_described_as_whisper_cpp_reports_it() -> Result<(), ManifestError> {
+fn every_embedded_whisper_model_is_a_ggml_file_for_transcribe_cpp() -> Result<(), ManifestError> {
     let registry = Registry::embedded()?;
     for model in registry
         .models()
@@ -423,9 +403,8 @@ fn every_embedded_model_is_described_as_whisper_cpp_reports_it() -> Result<(), M
             || model.id.starts_with("base.en")
             || model.id.starts_with("small.en")
             || model.id.starts_with("medium.en");
-        let turns = model.id == "small.en-tdrz";
         let descriptor = model.descriptor();
-        assert_eq!(descriptor.engine, EngineId::WhisperCpp, "{}", model.id);
+        assert_eq!(descriptor.engine, EngineId::TranscribeCpp, "{}", model.id);
         assert_eq!(descriptor.format, ModelFormat::GgmlBin, "{}", model.id);
         assert_eq!(
             descriptor.weights,
@@ -443,13 +422,9 @@ fn every_embedded_model_is_described_as_whisper_cpp_reports_it() -> Result<(), M
                 },
                 language_hint: HintEffect::Steers,
                 detection: DetectionReport::Reported,
-                timing: Timing::Word,
-                word_scores: true,
-                speakers: if turns {
-                    Speakers::TurnMarkers
-                } else {
-                    Speakers::None
-                },
+                timing: Timing::Segment,
+                word_scores: false,
+                speakers: Speakers::None,
                 input: InputLimit::Unbounded,
             },
             "{}",

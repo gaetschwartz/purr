@@ -23,7 +23,7 @@ ROOT = Path(__file__).resolve().parent.parent
 MANIFEST = ROOT / "crates" / "purr-app" / "Cargo.toml"
 CONFIG = ROOT / "about.toml"
 OUTPUT = ROOT / "crates" / "purr-app" / "assets" / "licenses.json"
-FEATURES = "static-ffmpeg vulkan cuda metal coreml"
+FEATURES = "static-ffmpeg vulkan cuda metal"
 
 
 class ReportCrate(TypedDict):

@@ -259,13 +259,13 @@ mod tests {
 
     #[test]
     fn a_model_the_hint_steers_does_not_ignore_it() {
-        let whisper = crate::model_catalog::test_support::whisper_profile(false, false);
+        let whisper = crate::model_catalog::test_support::whisper_profile(false);
         assert!(!ignores_hint(&whisper));
     }
 
     #[test]
     fn only_automatic_with_a_model_that_reports_it_waits_for_a_detected_language() {
-        let whisper = crate::model_catalog::test_support::whisper_profile(false, false);
+        let whisper = crate::model_catalog::test_support::whisper_profile(false);
         assert!(reports_language(&LanguageChoice::Automatic, &whisper));
         assert!(!reports_language(&spoken("fr"), &whisper));
         assert!(!reports_language(&LanguageChoice::Automatic, &parakeet()));
@@ -321,7 +321,7 @@ mod tests {
 
     #[test]
     fn automatic_says_it_detects_and_whether_the_language_is_reported() {
-        let whisper = crate::model_catalog::test_support::whisper_profile(false, false);
+        let whisper = crate::model_catalog::test_support::whisper_profile(false);
         assert_eq!(automatic_hint(Some(&whisper)), "Detected from the start");
         assert_eq!(automatic_hint(None), "Detected from the start");
         assert_eq!(automatic_hint(Some(&parakeet())), "Detected, not reported");
@@ -359,7 +359,7 @@ mod tests {
 
     #[test]
     fn the_pill_of_a_model_the_hint_steers_explains_automatic_only() {
-        let whisper = crate::model_catalog::test_support::whisper_profile(false, false);
+        let whisper = crate::model_catalog::test_support::whisper_profile(false);
         assert_eq!(
             pill_notes(&LanguageChoice::Automatic, Some(&whisper), "Base").hint,
             Some("Automatic · Detected from the start".to_owned())

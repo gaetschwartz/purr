@@ -78,8 +78,8 @@ pub fn decode_error(error: transcribe_cpp::Error) -> DecodeError {
     }
 }
 
-/// What a run gave: its transcript and whether the library ended it before the end of the audio,
-/// which leaves the text so far as the transcript.
+/// What a run gave: its transcript and whether it ended before the end of the audio, cancelled or
+/// by the library, which leaves the text so far as the transcript.
 #[allow(
     clippy::wildcard_enum_match_arm,
     reason = "the library's error enum is non-exhaustive"
@@ -89,6 +89,10 @@ pub fn finished(
 ) -> Result<(Transcript, Completion), DecodeError> {
     match run {
         Ok(transcript) => Ok((transcript, Completion::Complete)),
+        Err(transcribe_cpp::Error::Aborted { partial, .. }) => Ok((
+            partial.map(|transcript| *transcript).unwrap_or_default(),
+            Completion::Cancelled,
+        )),
         Err(transcribe_cpp::Error::OutputTruncated { partial, .. }) => Ok((
             partial.map(|transcript| *transcript).unwrap_or_default(),
             Completion::Truncated,
@@ -151,6 +155,17 @@ mod tests {
         .unwrap();
         assert_eq!(repeating.0.text, "loop");
         assert_eq!(repeating.1, Completion::Repeating);
+    }
+
+    #[test]
+    fn a_cancelled_run_gives_what_it_finished() {
+        let (transcript, completion) = finished(Err(transcribe_cpp::Error::Aborted {
+            message: message(),
+            partial: partial("so far"),
+        }))
+        .unwrap();
+        assert_eq!(transcript.text, "so far");
+        assert_eq!(completion, Completion::Cancelled);
     }
 
     #[test]

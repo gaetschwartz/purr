@@ -8,10 +8,13 @@ use purr_core::engine::{
     error::DecodeError,
     hypothesis::{Completion, Decoded, Hypothesis, Segmentation},
 };
-use transcribe_cpp::{Model, RunOptions, Session, SessionOptions, TimestampKind};
+use transcribe_cpp::{
+    CancelToken, Model, RunExtension, RunOptions, Session, SessionOptions, TimestampKind,
+};
 
 use crate::{
     error::{TranscribeEngineError, finished},
+    family::run_extension,
     languages::ModelLanguages,
     transcript::hypothesis,
 };
@@ -28,6 +31,7 @@ pub struct TranscribeDecoder {
     session: Session,
     languages: ModelLanguages,
     input: InputLimit,
+    family: Option<RunExtension>,
 }
 
 impl TranscribeDecoder {
@@ -42,6 +46,7 @@ impl TranscribeDecoder {
             session,
             languages: ModelLanguages::from_codes(&capabilities.languages)?,
             input: input_limit(limits.effective_max_audio_ms),
+            family: run_extension(model),
         })
     }
 }
@@ -91,14 +96,22 @@ impl WindowDecoder for TranscribeDecoder {
         let options = RunOptions {
             timestamps: TimestampKind::Auto,
             language,
+            family: self.family.clone(),
             ..RunOptions::default()
         };
+        let abort = CancelToken::new();
+        self.session.set_cancel_token(&abort);
+        let _listener = request.cancel.on_cancel(move || abort.cancel());
         let (transcript, completion) = finished(self.session.run(request.pcm, &options))?;
         let detect = matches!(request.language, LanguageRequest::Detect);
+        let hypothesis =
+            hypothesis(&transcript, detect.then_some(&self.languages)).map_err(|error| {
+                DecodeError::Engine {
+                    source: Box::new(error),
+                }
+            })?;
         Ok(Decoded {
-            hypothesis: hypothesis(&transcript, detect).map_err(|error| DecodeError::Engine {
-                source: Box::new(error),
-            })?,
+            hypothesis,
             completion,
         })
     }

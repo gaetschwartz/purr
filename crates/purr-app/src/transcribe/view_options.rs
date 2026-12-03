@@ -59,10 +59,11 @@ pub enum Details {
 /// Why a model that reports no word scores or word times has no rows.
 #[must_use]
 pub fn unreported_reason(engine: EngineId) -> String {
-    format!(
-        "The {} reports no word scores or word times.",
-        engine.label()
-    )
+    let subject = match engine {
+        EngineId::TranscribeCpp => "This model".to_owned(),
+        EngineId::Browser => format!("The {}", engine.label()),
+    };
+    format!("{subject} reports no word scores or word times.")
 }
 
 const NOT_RECORDED: &str = "Not recorded for this transcription.";
@@ -104,6 +105,7 @@ pub fn details(model: Option<&ModelDescriptor>, moment: Moment, evidence: Eviden
 mod tests {
     use super::*;
     use crate::model_catalog::test_support::{descriptor, weights};
+    use purr_common::model::profile::Timing;
 
     const FULL: Evidence = Evidence {
         scores: true,
@@ -113,6 +115,13 @@ mod tests {
 
     fn whisper() -> ModelDescriptor {
         descriptor("tiny", weights(Some("q5_1")), false)
+    }
+
+    fn worded() -> ModelDescriptor {
+        let mut model = whisper();
+        model.profile.timing = Timing::Word;
+        model.profile.word_scores = true;
+        model
     }
 
     fn browser() -> ModelDescriptor {
@@ -163,17 +172,29 @@ mod tests {
     }
 
     #[test]
-    fn the_line_names_what_the_engine_lacks() {
+    fn the_line_names_what_lacks_the_words() {
         assert_eq!(
             unreported_reason(EngineId::Browser),
             "The browser engine reports no word scores or word times."
+        );
+        assert_eq!(
+            unreported_reason(EngineId::TranscribeCpp),
+            "This model reports no word scores or word times."
+        );
+    }
+
+    #[test]
+    fn a_whisper_model_has_no_word_rows() {
+        assert_eq!(
+            details(Some(&whisper()), Moment::Finished, FULL),
+            Details::Unreported(EngineId::TranscribeCpp)
         );
     }
 
     #[test]
     fn a_model_that_reports_words_gets_the_rows_whatever_the_engine() {
         assert_eq!(
-            details(Some(&whisper()), Moment::Finished, FULL),
+            details(Some(&worded()), Moment::Finished, FULL),
             details(None, Moment::Finished, FULL)
         );
     }
@@ -181,7 +202,7 @@ mod tests {
     #[test]
     fn a_model_that_times_words_but_scores_none_still_gets_the_rows() {
         let mut model = browser();
-        model.profile.timing = purr_common::model::profile::Timing::Word;
+        model.profile.timing = Timing::Word;
         assert_eq!(
             details(Some(&model), Moment::Finished, FULL),
             Details::Desktop {
@@ -195,7 +216,7 @@ mod tests {
     fn a_running_transcript_offers_marks_but_not_playback() {
         assert_eq!(
             details(
-                Some(&whisper()),
+                Some(&worded()),
                 Moment::Running,
                 Evidence {
                     scores: false,
@@ -213,7 +234,7 @@ mod tests {
     #[test]
     fn a_finished_transcript_offers_marks_and_playback() {
         assert_eq!(
-            details(Some(&whisper()), Moment::Finished, FULL),
+            details(Some(&worded()), Moment::Finished, FULL),
             Details::Desktop {
                 unsure: Offer::Switch,
                 word_seek: Offer::Switch,
@@ -225,7 +246,7 @@ mod tests {
     fn what_was_not_recorded_or_cannot_play_says_so() {
         assert_eq!(
             details(
-                Some(&whisper()),
+                Some(&worded()),
                 Moment::Saved,
                 Evidence {
                     scores: false,
@@ -240,7 +261,7 @@ mod tests {
         );
         assert_eq!(
             details(
-                Some(&whisper()),
+                Some(&worded()),
                 Moment::Saved,
                 Evidence {
                     playable: false,
@@ -257,7 +278,7 @@ mod tests {
     #[test]
     fn a_stopped_run_cannot_play_from_a_word() {
         assert_eq!(
-            details(Some(&whisper()), Moment::Stopped, FULL),
+            details(Some(&worded()), Moment::Stopped, FULL),
             Details::Desktop {
                 unsure: Offer::Switch,
                 word_seek: Offer::Reason("Not available after a stopped transcription."),

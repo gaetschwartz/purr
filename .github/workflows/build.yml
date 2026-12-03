@@ -100,7 +100,6 @@ jobs:
             portable: true
           - variant: vulkan
             features: static-ffmpeg,vulkan
-            transcribe: true
             portable: true
             save_cache: true
             deferred_libs: libvulkan.so.1
@@ -138,8 +137,8 @@ jobs:
         uses: ./.github/actions/setup-rust
         with:
           cache: true
-          # whisper-rs-sys does not rebuild ggml when GGML_* or the GPU SDKs change, so each configuration needs its own cache
-          cache-key: ${{ matrix.variant }}${{ matrix.transcribe && '-transcribe' || '' }}-ggml-native-${{ env.GGML_NATIVE }}-no-vmm-${{ env.GGML_CUDA_NO_VMM }}-cuda-${{ env.CUDA_VERSION }}-vulkan-${{ env.VULKAN_SDK_VERSION }}
+          # transcribe-cpp-sys does not rebuild ggml when the GPU SDKs change, so each configuration needs its own cache
+          cache-key: ${{ matrix.variant }}-ggml-native-${{ env.GGML_NATIVE }}-no-vmm-${{ env.GGML_CUDA_NO_VMM }}-cuda-${{ env.CUDA_VERSION }}-vulkan-${{ env.VULKAN_SDK_VERSION }}
           cache-save: ${{ github.ref == 'refs/heads/develop' && matrix.save_cache == true }}
       - uses: ./.github/actions/setup-compiler-cache
         with:
@@ -149,19 +148,18 @@ jobs:
         env:
           RUSTFLAGS: -C link-arg=-Wl,-rpath,$ORIGIN/lib:$ORIGIN/../lib/purr-desktop --cfg=web_sys_unstable_apis
         run: |
-          cargo build -p purr-cli --release --features ${{ matrix.features }}${{ matrix.transcribe && ',transcribe' || '' }} --message-format=json-render-diagnostics > "$RUNNER_TEMP/cargo-messages.jsonl"
+          cargo build -p purr-cli --release --features ${{ matrix.features }} --message-format=json-render-diagnostics > "$RUNNER_TEMP/cargo-messages.jsonl"
       - name: Prepare CLI artifact
         run: |
-          mkdir -p artifacts/cli
+          mkdir -p artifacts/cli/lib
           cp target/release/purr artifacts/cli/purr
+          lib_dir="$(jq -rs '[.[] | select(.reason == "build-script-executed" and (.package_id | contains("transcribe-cpp-sys"))) | .out_dir] | unique | if length == 1 then .[0] else error("expected one transcribe-cpp-sys build script output") end' "$RUNNER_TEMP/cargo-messages.jsonl")/lib"
+          find "$lib_dir" -maxdepth 1 \( -type f -o -type l \) -exec cp -P {} artifacts/cli/lib/ \;
           if [ "${{ contains(matrix.features, 'cuda') }}" = "true" ]; then
-            mkdir -p artifacts/cli/lib
-            ldd target/release/purr | awk '/lib(cudart|cublas|cublasLt)\.so/ { print $3 }' | xargs -r -I{} cp -L {} artifacts/cli/lib/
-          fi
-          if [ "${{ matrix.transcribe }}" = "true" ]; then
-            mkdir -p artifacts/cli/lib
-            lib_dir="$(jq -rs '[.[] | select(.reason == "build-script-executed" and (.package_id | contains("transcribe-cpp-sys"))) | .out_dir] | unique | if length == 1 then .[0] else error("expected one transcribe-cpp-sys build script output") end' "$RUNNER_TEMP/cargo-messages.jsonl")/lib"
-            find "$lib_dir" -maxdepth 1 \( -type f -o -type l \) -exec cp -P {} artifacts/cli/lib/ \;
+            # the CUDA module finds these next to itself through its $ORIGIN rpath
+            ldd artifacts/cli/lib/libggml-cuda.so | awk '/lib(cudart|cublas|cublasLt)\.so/ { print $3 }' | xargs -r -I{} cp -L {} artifacts/cli/lib/
+            test -n "$(find artifacts/cli/lib -name 'libcublas.so*')" \
+              || { echo "::error::the cuBLAS library of the CUDA module is not in artifacts/cli/lib"; exit 1; }
           fi
           ls -lR artifacts/cli
       - name: Check the CLI does not need the deferred libraries
@@ -206,10 +204,8 @@ jobs:
               '(.backends[$backend] | objects | .RuntimeLibraryMissing.library) == $library' purr-sys.json > /dev/null \
               || { echo "::error::$backend is not reported as missing $library"; exit 1; }
           done
-          if [ "${{ matrix.transcribe }}" = "true" ]; then
-            jq -e '.engines[] | select(.engine == "transcribe-cpp") | .status.ready.devices | map(.backend) | index("cpu") != null and index("vulkan") == null' purr-sys.json > /dev/null \
-              || { echo "::error::the transcribe.cpp engine is not ready on the processor alone without a Vulkan driver"; exit 1; }
-          fi
+          jq -e '.engines[] | select(.engine == "transcribe-cpp") | .status.ready.devices | map(.backend) | index("cpu") != null and index("vulkan") == null' purr-sys.json > /dev/null \
+            || { echo "::error::the transcribe.cpp engine is not ready on the processor alone without a Vulkan driver"; exit 1; }
       - name: Archive CLI
         uses: actions/upload-artifact@v7
         with:
@@ -263,7 +259,7 @@ jobs:
         with:
           targets: x86_64-unknown-linux-gnu, wasm32-unknown-unknown
           cache: true
-          # whisper-rs-sys does not rebuild ggml when GGML_* or the GPU SDKs change, so each configuration needs its own cache
+          # transcribe-cpp-sys does not rebuild ggml when the GPU SDKs change, so each configuration needs its own cache
           cache-key: all-ggml-native-${{ env.GGML_NATIVE }}-no-vmm-${{ env.GGML_CUDA_NO_VMM }}-cuda-${{ env.CUDA_VERSION }}-vulkan-${{ env.VULKAN_SDK_VERSION }}
           cache-save: ${{ github.ref == 'refs/heads/develop' }}
       - uses: ./.github/actions/setup-dioxus
@@ -280,11 +276,17 @@ jobs:
           dx bundle -p purr-app --release --linux --package-types deb \
             --out-dir dist-linux \
             --features "$FEATURES"
+          libraries="$(find target -type f -path '*/build/transcribe-cpp-sys-*/out/lib/libtranscribe.so*')"
+          lib_dir="$(echo "$libraries" | xargs -r -n1 dirname | sort -u)"
+          [ -n "$lib_dir" ] && [ "$(echo "$lib_dir" | wc -l)" -eq 1 ] \
+            || { echo "::error::expected one transcribe-cpp-sys install tree, found: $lib_dir"; exit 1; }
+          echo "TRANSCRIBE_LIB_DIR=$(realpath "$lib_dir")" >> "$GITHUB_ENV"
       - name: Build the desktop AppImage
         continue-on-error: true
         env:
           RUSTFLAGS: -C link-arg=-Wl,-rpath,$ORIGIN/lib:$ORIGIN/../lib/purr-desktop --cfg=web_sys_unstable_apis
         run: |
+          LD_LIBRARY_PATH="$TRANSCRIBE_LIB_DIR${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
           dx bundle -p purr-app --release --linux --package-types appimage \
             --out-dir dist-appimage \
             --features "$FEATURES"
@@ -304,6 +306,7 @@ jobs:
           fi
           for file in "$app" "$check"/squashfs-root/usr/lib/*.so*; do
             [ -f "$file" ] || continue
+            case "$(basename "$file")" in libggml-vulkan.so* | libggml-cuda.so*) continue ;; esac
             for library in $DEFERRED_LIBS; do
               if patchelf --print-needed "$file" | grep -qxF "$library"; then
                 echo "::error file=$file::$file has a hard dependency on $library"
@@ -311,8 +314,13 @@ jobs:
               fi
             done
           done
+          # an AppImage without the backend modules, which nothing links, would have no device to run on
+          if [ -z "$(find "$check/squashfs-root" -name 'libggml-cpu*')" ]; then
+            echo "::error::the AppImage lacks the backend modules of transcribe.cpp"
+            exit 1
+          fi
           cp "$image" dist-linux/
-      - name: Add the CUDA runtime to the desktop package
+      - name: Add the transcribe.cpp libraries and the CUDA runtime to the desktop package
         run: |
           debs=(dist-linux/*.deb)
           [ "${#debs[@]}" -eq 1 ] || { echo "::error::expected one .deb, found ${debs[*]}"; exit 1; }
@@ -322,7 +330,8 @@ jobs:
           dpkg-deb -R "$deb" "$root"
           [ -f "$root/usr/bin/purr-app" ] || { echo "::error::usr/bin/purr-app missing from $deb"; exit 1; }
           mkdir -p "$root/usr/lib/purr-desktop"
-          ldd "$root/usr/bin/purr-app" | awk '/lib(cudart|cublas|cublasLt)\.so/ { print $3 }' | xargs -r -I{} cp -L {} "$root/usr/lib/purr-desktop/"
+          find "$TRANSCRIBE_LIB_DIR" -maxdepth 1 \( -type f -o -type l \) -exec cp -P {} "$root/usr/lib/purr-desktop/" \;
+          ldd "$root/usr/lib/purr-desktop/libggml-cuda.so" | awk '/lib(cudart|cublas|cublasLt)\.so/ { print $3 }' | xargs -r -I{} cp -L {} "$root/usr/lib/purr-desktop/"
           ls -l "$root/usr/lib/purr-desktop"
           (cd "$root" && find usr -type f -exec md5sum {} + > DEBIAN/md5sums)
           installed_size="$(du -sk --exclude=DEBIAN "$root" | cut -f1)"
@@ -340,9 +349,12 @@ jobs:
             echo "::error::the packaged desktop app has unresolved libraries"
             exit 1
           fi
+          test -n "$(find "$root/usr/lib/purr-desktop" -name 'libggml-cpu*')" \
+            || { echo "::error::the package lacks the backend modules of transcribe.cpp"; exit 1; }
           status=0
           for file in "$app" "$root"/usr/lib/purr-desktop/*; do
             [ -f "$file" ] || continue
+            case "$(basename "$file")" in libggml-vulkan.so* | libggml-cuda.so*) continue ;; esac
             for library in $DEFERRED_LIBS; do
               if patchelf --print-needed "$file" | grep -qxF "$library"; then
                 echo "::error file=$file::$file has a hard dependency on $library"
@@ -412,11 +424,8 @@ jobs:
       matrix:
         backend: ["none", "metal"]
         include:
-          - backend: "none"
-            transcribe: true
           - backend: "metal"
             is_release: true
-            transcribe: true
             compiler_cache_writer: true
             compiler_cache_shrink: true
     steps:
@@ -432,8 +441,8 @@ jobs:
         uses: ./.github/actions/setup-rust
         with:
           cache: true
-          # whisper-rs-sys does not rebuild ggml when GGML_* changes, so each ggml configuration needs its own cache
-          cache-key: ${{ matrix.backend }}${{ matrix.transcribe && '-transcribe' || '' }}-ggml-native-${{ env.GGML_NATIVE }}-arm-${{ env.GGML_CPU_ARM_ARCH }}
+          # transcribe-cpp-sys does not rebuild ggml when its CMake inputs change, so each configuration needs its own cache
+          cache-key: ${{ matrix.backend }}-ggml-native-${{ env.GGML_NATIVE }}-arm-${{ env.GGML_CPU_ARM_ARCH }}
           cache-save: ${{ github.ref == 'refs/heads/develop' && matrix.is_release == true }}
       - uses: ./.github/actions/setup-compiler-cache
         with:
@@ -445,23 +454,18 @@ jobs:
         run: |
           export CFLAGS="-march=armv8.2-a+crypto+noi8mm"
           export CXXFLAGS="-march=armv8.2-a+crypto+noi8mm"
-          cargo build -p purr-cli --release --features static-ffmpeg${{ matrix.backend != 'none' && format(',{0}', matrix.backend) || '' }}${{ matrix.transcribe && ',transcribe' || '' }} --message-format=json-render-diagnostics > "$RUNNER_TEMP/cargo-messages.jsonl"
+          cargo build -p purr-cli --release --features static-ffmpeg${{ matrix.backend != 'none' && format(',{0}', matrix.backend) || '' }} --message-format=json-render-diagnostics > "$RUNNER_TEMP/cargo-messages.jsonl"
       - name: Prepare CLI artifact
         run: |
-          mkdir -p artifacts/cli
+          mkdir -p artifacts/cli/lib
           cp target/release/purr artifacts/cli/purr
-          if [ "${{ matrix.transcribe }}" = "true" ]; then
-            mkdir -p artifacts/cli/lib
-            lib_dir="$(jq -rs '[.[] | select(.reason == "build-script-executed" and (.package_id | contains("transcribe-cpp-sys"))) | .out_dir] | unique | if length == 1 then .[0] else error("expected one transcribe-cpp-sys build script output") end' "$RUNNER_TEMP/cargo-messages.jsonl")/lib"
-            find "$lib_dir" -maxdepth 1 \( -type f -o -type l \) -exec cp -P {} artifacts/cli/lib/ \;
-            install_name_tool -add_rpath @executable_path/lib artifacts/cli/purr
-          fi
+          lib_dir="$(jq -rs '[.[] | select(.reason == "build-script-executed" and (.package_id | contains("transcribe-cpp-sys"))) | .out_dir] | unique | if length == 1 then .[0] else error("expected one transcribe-cpp-sys build script output") end' "$RUNNER_TEMP/cargo-messages.jsonl")/lib"
+          find "$lib_dir" -maxdepth 1 \( -type f -o -type l \) -exec cp -P {} artifacts/cli/lib/ \;
+          install_name_tool -add_rpath @executable_path/lib artifacts/cli/purr
           artifacts/cli/purr --version
-          if [ "${{ matrix.transcribe }}" = "true" ]; then
-            artifacts/cli/purr sys --json | jq -e '.engines[] | select(.engine == "transcribe-cpp") | .status.ready.devices | length > 0' > /dev/null \
-              || { echo "::error::the transcribe.cpp engine is not loaded"; exit 1; }
-          fi
-          if [ "${{ matrix.transcribe }}" = "true" ] && [ "${{ matrix.backend }}" = "metal" ]; then
+          artifacts/cli/purr sys --json | jq -e '.engines[] | select(.engine == "transcribe-cpp") | .status.ready.devices | length > 0' > /dev/null \
+            || { echo "::error::the transcribe.cpp engine is not loaded"; exit 1; }
+          if [ "${{ matrix.backend }}" = "metal" ]; then
             test -n "$(find artifacts/cli/lib -name 'libggml-metal*')" \
               || { echo "::error::the Metal module of transcribe.cpp is not in artifacts/cli/lib"; exit 1; }
           fi
@@ -506,7 +510,7 @@ jobs:
         with:
           targets: wasm32-unknown-unknown
           cache: true
-          # whisper-rs-sys does not rebuild ggml when GGML_* changes, so each ggml configuration needs its own cache
+          # transcribe-cpp-sys does not rebuild ggml when its CMake inputs change, so each configuration needs its own cache
           cache-key: metal-ggml-native-${{ env.GGML_NATIVE }}-arm-${{ env.GGML_CPU_ARM_ARCH }}
           cache-save: ${{ github.ref == 'refs/heads/develop' }}
       - uses: ./.github/actions/setup-dioxus
@@ -525,6 +529,36 @@ jobs:
           dx bundle -p purr-app --release --macos \
             --out-dir dist-macos \
             --features static-ffmpeg,metal
+      - name: Add the transcribe.cpp libraries to the app and rebuild the disk image
+        run: |
+          set -euo pipefail
+          lib_dir="$(find target -type f -path '*/build/transcribe-cpp-sys-*/out/lib/libtranscribe*.dylib' | xargs -n1 dirname | sort -u)"
+          [ -n "$lib_dir" ] && [ "$(echo "$lib_dir" | wc -l | tr -d ' ')" -eq 1 ] \
+            || { echo "::error::expected one transcribe-cpp-sys install tree, found: $lib_dir"; exit 1; }
+          app="$(find dist-macos target/dx -type d -name '*.app' -prune | head -n 1)"
+          [ -n "$app" ] || { echo "::error::no .app bundle found"; exit 1; }
+          dmgs=(dist-macos/*.dmg)
+          [ "${#dmgs[@]}" -eq 1 ] && [ -f "${dmgs[0]}" ] || { echo "::error::expected one .dmg"; exit 1; }
+          staging="$RUNNER_TEMP/dmg"
+          rm -rf "$staging"
+          mkdir -p "$staging"
+          cp -R "$app" "$staging/"
+          app="$staging/$(basename "$app")"
+          mkdir -p "$app/Contents/Frameworks"
+          find "$lib_dir" -maxdepth 1 \( -type f -o -type l \) -exec cp -P {} "$app/Contents/Frameworks/" \;
+          executable="$app/Contents/MacOS/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")"
+          install_name_tool -add_rpath @executable_path/../Frameworks "$executable"
+          codesign --force --deep --sign - "$app"
+          codesign --verify --deep "$app"
+          test -n "$(find "$app/Contents/Frameworks" -name 'libggml-metal*')" \
+            || { echo "::error::the Metal module of transcribe.cpp is not in the app"; exit 1; }
+          # the app cannot be started on the runner, so each library it asks for is looked up where its rpath points
+          for library in $(otool -L "$executable" | awk '$1 ~ /^@rpath\// { sub("^@rpath/", "", $1); print $1 }'); do
+            [ -e "$app/Contents/Frameworks/$library" ] \
+              || { echo "::error::$library is not in the app"; exit 1; }
+          done
+          ln -s /Applications "$staging/Applications"
+          hdiutil create -volname Purr -srcfolder "$staging" -ov -format UDZO "${dmgs[0]}"
       - name: Archive desktop app
         uses: actions/upload-artifact@v7
         with:
@@ -543,7 +577,7 @@ jobs:
           cache-hit: ${{ steps.rust.outputs.cache-hit }}
 
   ggml-windows:
-    name: ggml (windows, ${{ matrix.scope }})
+    name: ggml (windows)
     runs-on: windows-2025-vs2026
     timeout-minutes: 180
     permissions:
@@ -556,14 +590,6 @@ jobs:
       CARGO_TARGET_DIR: D:\t
       # Ninja runs nvcc on every core; the Visual Studio generator compiles the CUDA sources one at a time
       CMAKE_GENERATOR_x86_64_pc_windows_msvc: Ninja
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - scope: whisper
-            features: whisper-rs-sys/cuda,whisper-rs-sys/vulkan
-          - scope: transcribe
-            features: transcribe-cpp-sys/cuda,transcribe-cpp-sys/vulkan
     steps:
       - name: Check out the repository
         uses: actions/checkout@v7
@@ -586,17 +612,16 @@ jobs:
         with:
           enabled: ${{ env.PURR_COMPILER_CACHE }}
           base-dir: ${{ env.CARGO_TARGET_DIR }}
-          scope: ${{ matrix.scope }}
       - name: Compile ggml
         timeout-minutes: 165
         run: |
-          cargo build -vv --release -p purr-ggml --features ${{ matrix.features }}
+          cargo build -vv --release -p purr-ggml --features transcribe-cpp-sys/cuda,transcribe-cpp-sys/vulkan
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - if: always()
         name: Save the compiler cache
         uses: ./.github/actions/finish-compiler-cache
         with:
-          label: ggml (windows, ${{ matrix.scope }})
+          label: ggml (windows)
           job-status: ${{ job.status }}
           save: true
           target-dir: ${{ env.CARGO_TARGET_DIR }}
@@ -621,12 +646,9 @@ jobs:
       matrix:
         backend: ${{ fromJSON(inputs.windows_single_backends && '["none","cuda","vulkan","cuda,vulkan"]' || '["none","cuda,vulkan"]') }}
         include:
-          - backend: "none"
-            transcribe: true
           - backend: "cuda,vulkan"
             label: cuda-vulkan
             is_release: true
-            transcribe: true
             compiler_cache_shrink: true
     steps:
       - uses: actions/checkout@v7
@@ -650,19 +672,17 @@ jobs:
           cache: true
           # rust-cache joins the target onto the workspace path, and CARGO_TARGET_DIR is D:\t
           cache-workspaces: ". -> ../../../t"
-          # whisper-rs-sys does not rebuild ggml when GGML_*, the GPU SDKs or the MSVC toolset change, so each configuration needs its own cache
-          cache-key: ${{ matrix.label || matrix.backend }}${{ matrix.transcribe && '-transcribe-backends' || '' }}-ggml-native-${{ env.GGML_NATIVE }}-crt-static-${{ env.CMAKE_GENERATOR_x86_64_pc_windows_msvc || 'msbuild' }}-cuda-${{ env.CUDA_VERSION }}-vulkan-${{ env.VULKAN_SDK_VERSION }}-msvc-${{ env.MSVC_TOOLS_VERSION }}
+          # transcribe-cpp-sys does not rebuild ggml when the GPU SDKs or the MSVC toolset change, so each configuration needs its own cache
+          cache-key: ${{ matrix.label || matrix.backend }}-ggml-native-${{ env.GGML_NATIVE }}-crt-static-${{ env.CMAKE_GENERATOR_x86_64_pc_windows_msvc || 'msbuild' }}-cuda-${{ env.CUDA_VERSION }}-vulkan-${{ env.VULKAN_SDK_VERSION }}-msvc-${{ env.MSVC_TOOLS_VERSION }}
           cache-save: ${{ github.ref == 'refs/heads/develop' && matrix.is_release == true }}
       - uses: ./.github/actions/setup-compiler-cache
         with:
           enabled: ${{ env.PURR_COMPILER_CACHE }}
           base-dir: ${{ env.CARGO_TARGET_DIR }}
-          scope: whisper
-          extra-scope: transcribe
       - name: Build the CLI
         timeout-minutes: 140
         run: |
-          cargo build -vv -p purr-cli --release --features static-ffmpeg${{ matrix.backend != 'none' && format(',{0}', matrix.backend) || '' }}${{ matrix.transcribe && ',transcribe' || '' }} --message-format=json-render-diagnostics > "$env:RUNNER_TEMP\cargo-messages.jsonl"
+          cargo build -vv -p purr-cli --release --features static-ffmpeg${{ matrix.backend != 'none' && format(',{0}', matrix.backend) || '' }} --message-format=json-render-diagnostics > "$env:RUNNER_TEMP\cargo-messages.jsonl"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Prepare CLI artifact
         run: |
@@ -670,10 +690,8 @@ jobs:
           Copy-Item "$env:CARGO_TARGET_DIR\release\purr.exe" artifacts\cli\purr.exe
           $transcribeBackends = @(@('cuda', 'vulkan') | Where-Object { "${{ matrix.backend }}" -match $_ })
           $stage = @{ Backends = $transcribeBackends }
-          if ("${{ matrix.transcribe }}" -eq 'true') {
-            ./scripts/stage-transcribe-runtime.ps1 -CargoMessages "$env:RUNNER_TEMP\cargo-messages.jsonl" -Destination artifacts\cli @stage
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          }
+          ./scripts/stage-transcribe-runtime.ps1 -CargoMessages "$env:RUNNER_TEMP\cargo-messages.jsonl" -Destination artifacts\cli @stage
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if ("${{ matrix.backend }}" -match "cuda") {
             $cudaBinPath = "$env:CUDA_PATH\bin\x64"
             foreach ($pattern in "cudart64_*.dll", "cublas64_*.dll", "cublasLt64_*.dll") {
@@ -687,17 +705,13 @@ jobs:
           }
           & artifacts\cli\purr.exe --version
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          if ("${{ matrix.transcribe }}" -eq 'true') {
-            ./scripts/stage-transcribe-runtime.ps1 -Check artifacts\cli @stage
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          }
+          ./scripts/stage-transcribe-runtime.ps1 -Check artifacts\cli @stage
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Check the CLI does not import the deferred libraries
         run: |
-          $expect = @{}
-          if ("${{ matrix.transcribe }}" -eq 'true') { $expect.ExpectDelayLoaded = @('transcribe.dll') }
-          ./scripts/check-windows-imports.ps1 -Exe artifacts\cli\purr.exe -Forbidden '^nvcuda\.dll$','^cudart64_','^cublas','^vulkan-1\.dll$' @expect
+          ./scripts/check-windows-imports.ps1 -Exe artifacts\cli\purr.exe -Forbidden '^nvcuda\.dll$','^cudart64_','^cublas','^vulkan-1\.dll$' -ExpectDelayLoaded transcribe.dll
       - name: Check the transcribe.cpp backend modules import only the GPU runtime
-        if: matrix.transcribe && matrix.backend != 'none'
+        if: matrix.backend != 'none'
         run: |
           foreach ($module in 'cuda', 'vulkan') {
             if ("${{ matrix.backend }}" -match $module) {
@@ -710,7 +724,6 @@ jobs:
           $expect = @{
             ExpectCuda = "${{ matrix.backend }}" -match 'cuda'
             ExpectVulkan = "${{ matrix.backend }}" -match 'vulkan'
-            ExpectTranscribe = "${{ matrix.transcribe }}" -eq 'true'
             ExpectTranscribeBackends = @(@('cuda', 'vulkan') | Where-Object { "${{ matrix.backend }}" -match $_ })
           }
           ./scripts/check-windows-sys.ps1 -Exe artifacts\cli\purr.exe @expect
@@ -747,8 +760,6 @@ jobs:
       # Ninja runs nvcc on every core; the Visual Studio generator compiles the CUDA sources one at a time
       CMAKE_GENERATOR_x86_64_pc_windows_msvc: Ninja
       FEATURES: static-ffmpeg,cuda,vulkan
-      # on: the app is built with transcribe and the installer and the portable archive carry its libraries
-      PURR_DESKTOP_TRANSCRIBE: "off"
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-msvc
@@ -770,8 +781,8 @@ jobs:
           cache: true
           # rust-cache joins the target onto the workspace path, and CARGO_TARGET_DIR is D:\t
           cache-workspaces: ". -> ../../../t"
-          # whisper-rs-sys does not rebuild ggml when GGML_*, the GPU SDKs or the MSVC toolset change, so each configuration needs its own cache
-          cache-key: cuda-vulkan${{ env.PURR_DESKTOP_TRANSCRIBE == 'on' && '-transcribe-backends' || '' }}-ggml-native-${{ env.GGML_NATIVE }}-crt-static-${{ env.CMAKE_GENERATOR_x86_64_pc_windows_msvc || 'msbuild' }}-cuda-${{ env.CUDA_VERSION }}-vulkan-${{ env.VULKAN_SDK_VERSION }}-msvc-${{ env.MSVC_TOOLS_VERSION }}
+          # transcribe-cpp-sys does not rebuild ggml when the GPU SDKs or the MSVC toolset change, so each configuration needs its own cache
+          cache-key: cuda-vulkan-ggml-native-${{ env.GGML_NATIVE }}-crt-static-${{ env.CMAKE_GENERATOR_x86_64_pc_windows_msvc || 'msbuild' }}-cuda-${{ env.CUDA_VERSION }}-vulkan-${{ env.VULKAN_SDK_VERSION }}-msvc-${{ env.MSVC_TOOLS_VERSION }}
           cache-save: ${{ github.ref == 'refs/heads/develop' }}
       - uses: ./.github/actions/setup-dioxus
         with:
@@ -780,19 +791,15 @@ jobs:
         with:
           enabled: ${{ env.PURR_COMPILER_CACHE }}
           base-dir: ${{ env.CARGO_TARGET_DIR }}
-          scope: whisper
-          extra-scope: ${{ env.PURR_DESKTOP_TRANSCRIBE == 'on' && 'transcribe' || '' }}
       - name: Build the desktop app
         run: |
-          $features = $env:FEATURES
-          if ($env:PURR_DESKTOP_TRANSCRIBE -eq 'on') { $features += ',transcribe' }
-          dx bundle --verbose --trace -p purr-app --release --profile r --windows --package-types nsis --out-dir dist-windows --features $features
+          dx bundle --verbose --trace -p purr-app --release --profile r --windows --package-types nsis --out-dir dist-windows --features $env:FEATURES
+      # the libraries exist only once the app is built, so the installer is bundled a second time with them
       - name: Add the transcribe.cpp libraries to the installer
-        if: env.PURR_DESKTOP_TRANSCRIBE == 'on'
         run: |
           ./scripts/stage-transcribe-runtime.ps1 -BuildDirectory "$env:CARGO_TARGET_DIR\r" -Destination dist-runtime -OptionalDestination dist-runtime-cuda -Backends vulkan, cuda
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          dx bundle --verbose --trace -p purr-app --release --profile r --windows --package-types nsis --out-dir dist-windows --features "$env:FEATURES,transcribe"
+          dx bundle --verbose --trace -p purr-app --release --profile r --windows --package-types nsis --out-dir dist-windows --features $env:FEATURES
           $staging = Get-ChildItem "$env:CARGO_TARGET_DIR\dx\purr-app" -Recurse -Directory -Filter _staging | Select-Object -First 1
           if (-Not $staging) {
             Write-Error "the NSIS staging directory was not found under $env:CARGO_TARGET_DIR\dx\purr-app"
@@ -811,16 +818,12 @@ jobs:
             Write-Error "dx app directory not found under $env:CARGO_TARGET_DIR\dx\purr-app"
             exit 1
           }
-          $expect = @{}
-          if ($env:PURR_DESKTOP_TRANSCRIBE -eq 'on') { $expect.ExpectDelayLoaded = @('transcribe.dll') }
-          ./scripts/check-windows-imports.ps1 -Exe $appExe.FullName -Forbidden '^nvcuda\.dll$','^cudart64_','^cublas','^vulkan-1\.dll$' @expect
+          ./scripts/check-windows-imports.ps1 -Exe $appExe.FullName -Forbidden '^nvcuda\.dll$','^cudart64_','^cublas','^vulkan-1\.dll$' -ExpectDelayLoaded transcribe.dll
           $portable = "artifacts\portable\purr-desktop"
           New-Item -ItemType Directory -Force -Path $portable
           Copy-Item "$($appExe.DirectoryName)\*" $portable -Recurse
-          if ($env:PURR_DESKTOP_TRANSCRIBE -eq 'on') {
-            ./scripts/stage-transcribe-runtime.ps1 -BuildDirectory "$env:CARGO_TARGET_DIR\r" -Destination $portable -Backends vulkan, cuda
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          }
+          ./scripts/stage-transcribe-runtime.ps1 -BuildDirectory "$env:CARGO_TARGET_DIR\r" -Destination $portable -Backends vulkan, cuda
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $cudaBinPath = "$env:CUDA_PATH\bin\x64"
           foreach ($pattern in "cudart64_*.dll", "cublas64_*.dll", "cublasLt64_*.dll") {
             $found = Get-ChildItem "$cudaBinPath\$pattern"
@@ -831,10 +834,8 @@ jobs:
             $found | Copy-Item -Destination $portable
           }
           Compress-Archive -Path "$portable\*" -DestinationPath artifacts\desktop\purr-desktop-portable.zip
-          if ($env:PURR_DESKTOP_TRANSCRIBE -eq 'on') {
-            ./scripts/stage-transcribe-runtime.ps1 -Check artifacts\desktop\purr-desktop-portable.zip -Backends vulkan, cuda
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          }
+          ./scripts/stage-transcribe-runtime.ps1 -Check artifacts\desktop\purr-desktop-portable.zip -Backends vulkan, cuda
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Archive desktop app
         uses: actions/upload-artifact@v7
         with:
@@ -1045,12 +1046,12 @@ jobs:
             - Linux: `purr-desktop-linux-x64-all.deb` (Debian, Ubuntu and derivatives; an `.AppImage` is attached when it could be built). Includes the CUDA runtime: uses an NVIDIA GPU when the NVIDIA driver is installed, otherwise Vulkan, otherwise the CPU.
 
             ### Command-line tool
-            - Windows: `purr-cli-windows-x64-cuda-vulkan.zip`. Extract all files to one folder. Uses an NVIDIA GPU (CUDA) when the CUDA runtime is present, otherwise Vulkan, otherwise the CPU. Needs an x86-64 CPU with AVX2.
-              - `purr-runtime-cuda-windows-x64.zip`: the NVIDIA cuBLAS libraries (CUDA runtime) for `purr` and the desktop app, and the CUDA module of the Parakeet and Qwen3-ASR engine when the build has one. ${{ env.PURR_SPLIT_CUDA_RUNTIME == 'true' && 'Not part of the other Windows downloads: extract it into `%LOCALAPPDATA%\purr\runtime` or next to `purr.exe` to enable CUDA.' || 'Already part of the other Windows downloads; only needed to share one copy: extract it into `%LOCALAPPDATA%\purr\runtime`.' }} `purr runtime status` shows where the libraries are looked for.
-            - macOS (Apple Silicon): `purr-cli-macos-arm64-metal.tar.gz`. Keep the `lib` folder next to `purr`. Whisper, Parakeet and Qwen3-ASR use the GPU (Metal).
+            - Windows: `purr-cli-windows-x64-cuda-vulkan.zip`. Extract all files to one folder; the Visual C++ Redistributable is needed. Uses an NVIDIA GPU (CUDA) when the CUDA runtime is present, otherwise Vulkan, otherwise the CPU. Needs an x86-64 CPU with AVX2.
+              - `purr-runtime-cuda-windows-x64.zip`: the NVIDIA cuBLAS libraries (CUDA runtime) for `purr` and the desktop app, and the CUDA module of the transcribe.cpp engine when the build has one. ${{ env.PURR_SPLIT_CUDA_RUNTIME == 'true' && 'Not part of the other Windows downloads: extract it into `%LOCALAPPDATA%\purr\runtime` or next to `purr.exe` to enable CUDA.' || 'Already part of the other Windows downloads; only needed to share one copy: extract it into `%LOCALAPPDATA%\purr\runtime`.' }} `purr runtime status` shows where the libraries are looked for.
+            - macOS (Apple Silicon): `purr-cli-macos-arm64-metal.tar.gz`. Keep the `lib` folder next to `purr`. Uses the GPU (Metal).
             - Linux: `purr-cli-linux-x64-all.tar.gz` (the largest download; includes the CUDA libraries). Keep the `lib` folder next to `purr`. Uses an NVIDIA GPU (CUDA) when the NVIDIA driver is installed, otherwise Vulkan, otherwise the CPU.
-              - `purr-cli-linux-x64-vulkan.tar.gz`: smaller, for AMD and Intel GPUs. Keep the `lib` folder next to `purr`. Whisper, Parakeet and Qwen3-ASR use Vulkan when a Vulkan driver is installed, otherwise the CPU.
-              - `purr-cli-linux-x64-cpu.tar.gz`: smallest, CPU only.
+              - `purr-cli-linux-x64-vulkan.tar.gz`: smaller, for AMD and Intel GPUs. Keep the `lib` folder next to `purr`. Uses Vulkan when a Vulkan driver is installed, otherwise the CPU.
+              - `purr-cli-linux-x64-cpu.tar.gz`: smallest, CPU only. Keep the `lib` folder next to `purr`.
               - `purr-cli-linux-x64-cuda.tar.gz`: NVIDIA only. Keep the `lib` folder next to `purr`. Does not start without the NVIDIA driver.
               - All Linux builds need an x86-64 CPU with AVX2 (2013 or later).
 
@@ -1213,12 +1214,12 @@ jobs:
             - Linux: `purr-VERSION-desktop-linux-x64-all.deb` (an `.AppImage` is attached when it could be built). Includes the CUDA runtime: uses an NVIDIA GPU when the NVIDIA driver is installed, otherwise Vulkan, otherwise the CPU.
 
             ### Command-line tool
-            - Windows: `purr-VERSION-cli-windows-x64-cuda-vulkan.zip`. Extract all files to one folder. Needs an x86-64 CPU with AVX2.
-              - `purr-VERSION-runtime-cuda-windows-x64.zip`: the NVIDIA cuBLAS libraries (CUDA runtime), and the CUDA module of the Parakeet and Qwen3-ASR engine when the build has one. ${{ env.PURR_SPLIT_CUDA_RUNTIME == 'true' && 'Not part of the other Windows downloads: extract it into `%LOCALAPPDATA%\purr\runtime` or next to `purr.exe` to enable CUDA.' || 'Already part of the other Windows downloads; only needed to share one copy: extract it into `%LOCALAPPDATA%\purr\runtime`.' }}
+            - Windows: `purr-VERSION-cli-windows-x64-cuda-vulkan.zip`. Extract all files to one folder; the Visual C++ Redistributable is needed. Needs an x86-64 CPU with AVX2.
+              - `purr-VERSION-runtime-cuda-windows-x64.zip`: the NVIDIA cuBLAS libraries (CUDA runtime), and the CUDA module of the transcribe.cpp engine when the build has one. ${{ env.PURR_SPLIT_CUDA_RUNTIME == 'true' && 'Not part of the other Windows downloads: extract it into `%LOCALAPPDATA%\purr\runtime` or next to `purr.exe` to enable CUDA.' || 'Already part of the other Windows downloads; only needed to share one copy: extract it into `%LOCALAPPDATA%\purr\runtime`.' }}
             - macOS (Apple Silicon): `purr-VERSION-cli-macos-arm64-metal.tar.gz`; keep the `lib` folder next to `purr`
             - Linux: `purr-VERSION-cli-linux-x64-all.tar.gz` (the largest download; includes the CUDA libraries). Keep the `lib` folder next to `purr`. Uses CUDA, otherwise Vulkan, otherwise the CPU.
               - `purr-VERSION-cli-linux-x64-vulkan.tar.gz`: smaller, Vulkan otherwise the CPU; keep the `lib` folder next to `purr`.
-              - `purr-VERSION-cli-linux-x64-cpu.tar.gz`: smallest, CPU only.
+              - `purr-VERSION-cli-linux-x64-cpu.tar.gz`: smallest, CPU only; keep the `lib` folder next to `purr`.
               - `purr-VERSION-cli-linux-x64-cuda.tar.gz`: NVIDIA only; does not start without the NVIDIA driver.
               - All Linux builds need an x86-64 CPU with AVX2 (2013 or later).
 

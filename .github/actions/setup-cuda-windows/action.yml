@@ -9,7 +9,7 @@ inputs:
   components:
     description: Redistributable components to install
     required: false
-    default: cuda_crt cuda_cudart cuda_nvcc libnvvm libcublas cccl visual_studio_integration
+    default: cuda_crt cuda_cudart cuda_nvcc cuda_nvml_dev libnvvm libcublas cccl visual_studio_integration
   method:
     description: "redist: the components above; installer: the full toolkit from Chocolatey"
     required: false

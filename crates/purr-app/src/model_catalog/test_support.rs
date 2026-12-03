@@ -13,8 +13,8 @@ use purr_common::{
     web_model::attributes::OnnxDtype,
 };
 
-/// What whisper.cpp reports of a Whisper model.
-pub fn whisper_profile(english: bool, turns: bool) -> ModelProfile {
+/// What the catalog says of a Whisper model.
+pub fn whisper_profile(english: bool) -> ModelProfile {
     ModelProfile {
         languages: if english {
             LanguageSupport::english_only()
@@ -23,13 +23,9 @@ pub fn whisper_profile(english: bool, turns: bool) -> ModelProfile {
         },
         language_hint: HintEffect::Steers,
         detection: DetectionReport::Reported,
-        timing: Timing::Word,
-        word_scores: true,
-        speakers: if turns {
-            Speakers::TurnMarkers
-        } else {
-            Speakers::None
-        },
+        timing: Timing::Segment,
+        word_scores: false,
+        speakers: Speakers::None,
         input: InputLimit::Unbounded,
     }
 }
@@ -132,11 +128,11 @@ pub fn family(name: &str) -> ModelFamily {
 pub fn descriptor(family_name: &str, weights: Weights, english: bool) -> ModelDescriptor {
     match weights {
         Weights::Quantized(_) => ModelDescriptor {
-            engine: EngineId::WhisperCpp,
+            engine: EngineId::TranscribeCpp,
             family: family(family_name),
             format: ModelFormat::GgmlBin,
             weights,
-            profile: whisper_profile(english, false),
+            profile: whisper_profile(english),
         },
         Weights::Onnx { .. } => ModelDescriptor {
             engine: EngineId::Browser,

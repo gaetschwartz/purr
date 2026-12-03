@@ -10,11 +10,11 @@ What `dumpbin /dependents` reports for the release `purr.exe` (`cuda,vulkan`), a
 `scripts/check-windows-imports.ps1`:
 
 - Hard imports: Windows system DLLs only, including the Universal CRT api-set DLLs of Windows 10
-  and 11. The C and C++ runtime is linked statically (`crt-static` in `.cargo/config.toml`, the
-  `x64-windows-static` vcpkg triplet for FFmpeg, `CMAKE_MSVC_RUNTIME_LIBRARY` for ggml), so the
-  Visual C++ Redistributable (`VCRUNTIME140*.dll`, `MSVCP140*.dll`) is not needed. The cuBLAS
-  libraries only import `KERNEL32.dll`.
-- Delay-loaded: `cublas64_13.dll` and `vulkan-1.dll`. `cublasLt64_13.dll` is pulled in by cuBLAS.
+  and 11. The C and C++ runtime of the executable is linked statically (`crt-static` in
+  `.cargo/config.toml`, the `x64-windows-static` vcpkg triplet for FFmpeg), so the executable does not
+  import the Visual C++ Redistributable (`VCRUNTIME140*.dll`, `MSVCP140*.dll`); the transcribe.cpp
+  libraries do, see [transcribe.cpp](#transcribecpp). The cuBLAS libraries only import `KERNEL32.dll`.
+- Delay-loaded: `transcribe.dll`, `cublas64_13.dll` and `vulkan-1.dll`. `cublasLt64_13.dll` is pulled in by cuBLAS.
 - Not imported: `nvcuda.dll` (the static CUDA runtime opens the driver itself on first use) and
   `cudart64_13.dll` (linked statically).
 
@@ -57,28 +57,26 @@ the desktop Settings page say where a missing library was looked for.
 
 ## Linux
 
-`libcudart` and `libcublas` are `DT_NEEDED` entries of the binary and are resolved by `ld.so`
-before `main`, through the `$ORIGIN/lib` rpath, `LD_LIBRARY_PATH` or `ld.so.conf`. No preload can
-supply them, so the CUDA runtime stays bundled in `lib` next to the binary. The search order applies
-to what Purr opens itself: `libcuda.so.1` and `libvulkan.so.1`.
+`libcudart` and `libcublas` are `DT_NEEDED` entries of the CUDA module (`libggml-cuda.so`), which
+finds them next to itself through its `$ORIGIN` rpath or on the system, so the packages copy them into
+the folder of the transcribe.cpp libraries. The search order applies to what Purr opens itself:
+`libcuda.so.1` and `libvulkan.so.1`.
 
 The Vulkan loader found this way is also what `purr sys` uses to read each device's driver name, driver
 version string and Vulkan API version (`purr_core::accel::vulkan_probe`, which loads it at run time
 without linking it). It creates one Vulkan instance, only when ggml has a Vulkan device, and
 is never run for a transcription.
 
-## transcribe.cpp (cargo feature `transcribe`)
+## transcribe.cpp
 
 The transcribe.cpp engine (`purr-engine-transcribe`, see [engines.md](engines.md)) is an engine, not a GPU
-backend, so it is not in `AccelBackend` or `detect_missing`. It has its own ggml, built by
-`transcribe-cpp-sys` with `dynamic-backends`, so the two ggml versions stay apart.
+backend, so it is not in `AccelBackend` or `detect_missing`. Its ggml is built by `transcribe-cpp-sys` with
+`dynamic-backends` into shared libraries.
 
 - Windows: the binaries delay-load `transcribe.dll`. `purr-delayload` adds `/DELAYLOAD:transcribe.dll` for
-  a binary built with `transcribe` and hands the name to the engine crate as
-  `PURR_TRANSCRIBE_RUNTIME_LIBS`. `purr.exe` imports nothing from `ggml.dll`: whisper.cpp's ggml is
-  inside it, and a DLL import names its DLL, so the two never bind to each other. `check-windows-imports.ps1`
-  forbids `transcribe.dll` and `ggml*` among the hard imports and, with `-ExpectDelayLoaded transcribe.dll`,
-  requires the delay-load.
+  `purr` and for the desktop app and hands the name to the engine crate as `PURR_TRANSCRIBE_RUNTIME_LIBS`.
+  `check-windows-imports.ps1` forbids `transcribe.dll` and `ggml*` among the hard imports and, with
+  `-ExpectDelayLoaded transcribe.dll`, requires the delay-load.
 - The test executables of `purr-engine-transcribe` delay-load `transcribe.dll` the same way: its build script asks
   `purr-delayload` for the arguments with `rustc-link-arg-tests`, so a test binary starts without the library next to it
   and finds it through the build-output folder below. Linux keeps the rpath that build script sets for every target, and macOS is unchanged.
@@ -104,31 +102,26 @@ backend, so it is not in `AccelBackend` or `detect_missing`. It has its own ggml
   without this the libraries in the profile folder are out of reach. A release build has neither the variable nor the
   folder in its search, and the folder appears in the searched list of the error and of `purr sys` like the others.
   Consequence: a debug executable copied alone to an empty folder still finds its libraries, so
-  `check-windows-sys.ps1 -ExpectTranscribe` is meant for release builds.
+  `check-windows-sys.ps1` is meant for release builds.
 - `purr sys` prints the outcome under "Engines": loaded (with the folder and the version), `transcribe.dll`
   not found (with the folders searched), found but not loadable (a library it needs, such as the Visual C++
-  runtime, is missing), or no compute backend. Its devices appear in the one device list, next to
-  whisper.cpp's, with the engines that see each. `scripts/check-windows-sys.ps1 -ExpectTranscribe` checks
+  runtime, is missing), or no compute backend. `scripts/check-windows-sys.ps1` checks
   the first two on a copy of the executable alone and on one with the libraries.
 - The libraries are built with the dynamic C and C++ runtime (`/MD`, `transcribe-cpp-sys` does not follow
   `crt-static`), so they import `VCRUNTIME140.dll`, `VCRUNTIME140_1.dll` and `MSVCP140.dll`. The
   executable still does not. Without the Visual C++ Redistributable the engine reports itself as not loadable
-  and everything else works; a package can put app-local copies of those DLLs next to `transcribe.dll`.
+  and nothing can be transcribed; a package can put app-local copies of those DLLs next to `transcribe.dll`,
+  which none does today.
 - Linux and macOS have no delay-load: the binary lists `libtranscribe.so` (`libtranscribe.dylib`) as needed,
-  so it must sit in `lib` next to the binary (the `$ORIGIN/lib` rpath that the Linux jobs already set) or on
-  the library path, together with the `libggml*` libraries and backend modules of the same folder. A binary
-  built with `transcribe` does not start without them.
-- On Linux the static ggml of whisper.cpp would be exported by the executable, and the dynamic linker would then bind
-  `libtranscribe.so` and `libggml-base.so` to it instead of to their own: measured with `LD_DEBUG=bindings`. The link
-  argument `-Wl,--exclude-libs,ALL`, emitted by `purr-delayload` for a Linux binary built with `transcribe`, keeps archive
-  symbols out of the dynamic table, and `test (linux)` fails if a ggml or gguf symbol shows up in `nm -D` of the
-  executable or a transcribe.cpp library binds to it. See [ci.md](ci.md#linux). The folder of the libraries is the
-  install tree (`lib` under `OUT_DIR` of `transcribe-cpp-sys`), which also holds the backend modules, not the build tree.
+  so it must sit in `lib` next to the binary (the `$ORIGIN/lib` rpath that the Linux jobs set) or on
+  the library path, together with the `libggml*` libraries and backend modules of the same folder. The
+  binaries do not start without them. That folder is the install tree (`lib` under `OUT_DIR` of
+  `transcribe-cpp-sys`), which also holds the backend modules, not the build tree.
 
 ## GPU backend modules of transcribe.cpp
 
-The cargo features `vulkan`, `cuda` and `metal` of `purr-cli` and `purr-app` reach `purr-engine-transcribe` when `transcribe` is
-on, which asks `transcribe-cpp-sys` for the matching backend. Each backend is one more loadable module next to `transcribe.dll`:
+The cargo features `vulkan`, `cuda` and `metal` of `purr-cli` and `purr-app` reach `purr-engine-transcribe`, which asks
+`transcribe-cpp-sys` for the matching backend. Each backend is one more loadable module next to `transcribe.dll`:
 
 | Feature | Windows module | Imports of the module (`dumpbin /dependents`) | Size |
 |---|---|---|---:|
@@ -144,12 +137,13 @@ The CUDA module links the CUDA runtime statically, so `cudart64_*.dll` is not on
   whose import cannot be loaded (no Vulkan loader, a `vulkan-1.dll` that is not a library, no cuBLAS) is skipped by ggml, which logs
   it, and its devices are not listed. The engine is then loaded with the devices of the modules that did load, always the CPU.
 - The runtime libraries of the binary's own `cuda` and `vulkan` features are opened from the search folders by `runtime::get` itself
-  before it has transcribe.cpp scan its modules (`purr_core::accel::runtime_library::detect_missing`, the call `Inventory::detect` makes
-  for the other engine). transcribe.cpp scans once per process, `open_on_best_device` asks for `availability` before it detects, and a
-  module scanned before cuBLAS was opened from a folder outside `PATH` (`PURR_RUNTIME_DIR`, the per-user folder, `%CUDA_PATH%`) would be left
-  out for good. A library that cannot be opened is reported as `RuntimeLibraryMissing` for the backend whichever engine runs the model.
-- Modules are only found in the folder `transcribe.dll` was opened from, which `purr sys` prints. The per-user and the `runtime` folders
-  hold a module only if they hold `transcribe.dll` too.
+  before it has transcribe.cpp scan its modules (`purr_core::accel::runtime_library::detect_missing`). transcribe.cpp scans once per
+  process, `open_on_best_device` asks for `availability` before it detects, and a module scanned before cuBLAS was opened from a folder
+  outside `PATH` (`PURR_RUNTIME_DIR`, the per-user folder, `%CUDA_PATH%`) would be left out for good. A library that cannot be opened is
+  reported as `RuntimeLibraryMissing` for the backend.
+- Modules are found in the folder `transcribe.dll` was opened from, which `purr sys` prints. A build with `cuda` whose folder has no
+  `ggml-cuda.dll` also takes it from the first search folder that holds the module without `transcribe.dll`, which is how the runtime
+  pack works from the per-user folder.
 - Binary size: the Vulkan module adds 45.3 MB (14.2 MB deflated, 18.7 MB for the thirteen libraries together) and the CUDA module
   148.4 MB (133.9 MB deflated), on top of twelve files and 12.6 MB (4.6 MB deflated) for the CPU build, see
   [verification.md](verification.md#packaging-evidence).
@@ -163,18 +157,16 @@ imports anything but the GPU runtime, ggml's own libraries, the Visual C++ runti
 
 - The CUDA set is separable from the default packages: `ggml-cuda.dll`, `cublas64_*.dll` and `cublasLt64_*.dll`. `package-release-assets.sh`
   puts `ggml-cuda.dll` in `purr-runtime-cuda-windows-x64.zip` next to the cuBLAS libraries when the CLI folder holds it, and with
-  `PURR_SPLIT_CUDA_RUNTIME: "true"` leaves it out of the CLI zip and the portable archive. A pack unpacked next to `purr.exe` (or next
-  to `transcribe.dll`) enables CUDA for both engines; unpacked into the per-user folder it only carries cuBLAS for Whisper, because the
-  module is not looked for there. Teaching `runtime::get` to scan the other runtime folders for modules (one `init_backends` per folder)
-  is not done.
+  `PURR_SPLIT_CUDA_RUNTIME: "true"` leaves it out of the CLI zip and the portable archive. A pack unpacked next to `purr.exe` or into
+  the per-user folder enables CUDA.
 - The installer resources of `Dioxus.toml` name `ggml-vulkan.dll` and no CUDA module: the installer is "Vulkan and CPU".
 - Linux and macOS packages: the CLI jobs copy the whole `lib` folder of the `transcribe-cpp-sys` install tree into `lib` next to the
-  binary, so the modules go along; see [ci.md](ci.md#transcribecpp-the-second-ggml).
+  binary, the Linux desktop job into `usr/lib/purr-desktop` of the `.deb`, and the macOS desktop job into `Contents/Frameworks` of the
+  app, so the modules go along; see [ci.md](ci.md#transcribecpp).
 
 ## Runtime pack (Windows)
 
-`purr-runtime-cuda-windows-x64.zip` holds `cublas64_*.dll` and `cublasLt64_*.dll` at its root, and `ggml-cuda.dll` when the
-build has the CUDA backend of the transcribe.cpp engine, and is produced by `scripts/package-release-assets.sh` from the CLI
+`purr-runtime-cuda-windows-x64.zip` holds `cublas64_*.dll`, `cublasLt64_*.dll` and `ggml-cuda.dll` at its root, and is produced by `scripts/package-release-assets.sh` from the CLI
 artifact. With
 `PURR_SPLIT_CUDA_RUNTIME: "true"` in the workflow, the Windows CLI zip and the desktop portable zip
 leave those DLLs out and the pack is the only place they ship.
@@ -183,9 +175,9 @@ leave those DLLs out and the pack is the only place they ship.
 
 - NSIS installer: unpack the pack into `$LOCALAPPDATA\purr\runtime` (an optional component or a
   download step).
-- Scoop: the `-cuda` packages (`purr-cuda`, `purr-app-cuda` and their canary twins) list the Windows zip and the pack as two URLs, so Scoop extracts both into one folder next to `purr.exe`, which enables CUDA for both engines. The default packages leave the pack out.
-- Homebrew and macOS: Metal is part of the system. The macOS CLI built with `transcribe` has a `lib` folder of transcribe.cpp's libraries that `@executable_path/lib` must reach, so the formula (`scripts/packaging/formula.rb.tmpl`) installs the whole archive into `libexec` and puts a wrapper in `bin` (the Linux formula installs a symlink; a symlink on macOS was not checked). Not run through `brew`.
-- A package built with `transcribe` ships the set the `transcribe-cpp-sys` build script stages next to the
+- Scoop: the `-cuda` packages (`purr-cuda`, `purr-app-cuda` and their canary twins) list the Windows zip and the pack as two URLs, so Scoop extracts both into one folder next to `purr.exe`, which enables CUDA. The default packages leave the pack out.
+- Homebrew and macOS: Metal is part of the system. The macOS CLI has a `lib` folder of transcribe.cpp's libraries that `@executable_path/lib` must reach, so the formula (`scripts/packaging/formula.rb.tmpl`) installs the whole archive into `libexec` and puts a wrapper in `bin` (the Linux formula installs a symlink; a symlink on macOS was not checked). Not run through `brew`.
+- A Windows package ships the set the `transcribe-cpp-sys` build script stages next to the
   executable in the target directory: on Windows `transcribe.dll`, `ggml.dll`, `ggml-base.dll` and
   `ggml-cpu-<tier>.dll` for each instruction set tier (`x64`, `sse42`, `sandybridge`, `haswell`, `skylakex`,
   `cannonlake`, `cascadelake`, `icelake`, `alderlake`), twelve files and about 12 MB, which is about 4.5 MB in a zip, and one module per GPU backend of the build, see
@@ -198,10 +190,8 @@ leave those DLLs out and the pack is the only place they ship.
   directory that has seen other feature sets may hold stale modules, so nothing globs.
 - Windows CLI zip: the build job stages the libraries into the artifact folder, and the release scripts zip that
   folder whole (the CUDA split only leaves out the cuBLAS and cudart libraries).
-- NSIS installer with `transcribe`: `dx bundle` does not list DLLs. `[bundle] resources` in `Dioxus.toml` names the
-  twelve files under `dist-runtime/`, which the desktop job fills with the staging script between two `dx bundle`
-  runs; the NSIS template installs each resource next to `purr-app.exe`. Off by default (`PURR_DESKTOP_TRANSCRIBE`)
-  because it has not been run: see [ci.md](ci.md#windows-packaging). The portable archive is staged the same way.
-  On Debian the Linux modules (fourteen on x86-64) would go under `/usr/lib/purr-desktop` with the CUDA runtime,
-  which is on the binary's rpath; not done.
-- Debian package: keeps shipping the CUDA runtime under `/usr/lib/purr-desktop`.
+- NSIS installer: `dx bundle` does not list DLLs. `[bundle] resources` in `Dioxus.toml` names the
+  thirteen files under `dist-runtime/`, which the desktop job fills with the staging script between two `dx bundle`
+  runs; the NSIS template installs each resource next to `purr-app.exe`. Not run on a runner: see
+  [ci.md](ci.md#windows-packaging). The portable archive is staged the same way.
+- Debian package: ships the transcribe.cpp libraries and the CUDA runtime under `/usr/lib/purr-desktop`, which is on the binary's rpath.

@@ -5,10 +5,7 @@ use purr_common::devices::{DeviceKey, keys_in_order};
 use crate::dev::Device;
 use purr_common::platform::DeviceType;
 
-use super::{
-    backend::{AccelBackend, BuildStatus},
-    inventory::Inventory,
-};
+use super::{backend::AccelBackend, inventory::Inventory};
 
 /// A device this process can run on, with the key the user's list knows it by.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -100,24 +97,6 @@ pub fn detect(inventory: &Inventory) -> Vec<DetectedDevice> {
         })
         .collect();
 
-    if inventory.build_status(AccelBackend::CoreMl) == BuildStatus::Built {
-        let at = detected
-            .iter()
-            .position(|d| priority(d.backend) > priority(AccelBackend::CoreMl))
-            .unwrap_or(detected.len());
-        detected.insert(
-            at,
-            DetectedDevice {
-                key: DeviceKey::cpu(),
-                backend: AccelBackend::CoreMl,
-                name: "CoreML".to_owned(),
-                index: None,
-                pci_id: None,
-                kind: None,
-            },
-        );
-    }
-
     let keys = keys_in_order(
         detected
             .iter()
@@ -140,7 +119,7 @@ pub(crate) mod fixtures {
     use std::{collections::HashMap, path::PathBuf};
 
     use super::*;
-    use crate::accel::build_info::BuildInfo;
+    use crate::accel::{backend::BuildStatus, build_info::BuildInfo};
 
     pub fn device(id: i32, name: &str, backend: AccelBackend, tpe: DeviceType) -> Device {
         Device {
@@ -325,21 +304,5 @@ mod tests {
             &[Cuda, Cpu],
         );
         assert_eq!(keys(&detect(&inventory)), [DeviceKey::cpu()]);
-    }
-
-    #[test]
-    fn a_built_coreml_is_a_device_of_its_own() {
-        let inventory = inventory(
-            vec![device(0, "Processor", Cpu, DeviceType::Cpu)],
-            &[AccelBackend::CoreMl, Cpu],
-        );
-        let detected = detect(&inventory);
-        assert_eq!(
-            detected
-                .iter()
-                .map(|d| (d.backend, d.index))
-                .collect::<Vec<_>>(),
-            [(AccelBackend::CoreMl, None), (Cpu, Some(0))]
-        );
     }
 }

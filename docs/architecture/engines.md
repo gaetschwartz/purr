@@ -1,8 +1,8 @@
 # Engines and the pipeline
 
-An engine is speech recognition software that runs a model on a device: whisper.cpp
-(`purr-engine-whisper`) for the Whisper models, and transcribe.cpp (`purr-engine-transcribe`,
-behind the `transcribe` feature) for the Parakeet and Qwen3-ASR models. The browser's engine (`purr-wasm`) stays
+An engine is speech recognition software that runs a model on a device. Every model of the
+desktop app and the command line runs on transcribe.cpp (`purr-engine-transcribe`): Whisper,
+Parakeet and Qwen3-ASR. The browser's engine (`purr-wasm`) stays
 outside this design. Everything else, from cutting audio into windows to deciding what text is final, is one pipeline in
 `purr-core` that does not know which engine it drives.
 
@@ -11,16 +11,13 @@ outside this design. Everything else, from cutting audio into windows to decidin
 ```
 purr-common          vocabulary: EngineId, ModelProfile, LanguageTag, Word, ChunkKind
 purr-core            audio, models, hardware (plan, report, runtime libraries, delay-load hook),
-                     the engine traits and the pipeline; no ggml, no whisper-rs
-purr-engine-whisper  whisper-rs: model loading, ggml devices and probe, token-to-word grouping,
-                     Silero VAD, whisper.cpp logging, abort callback, CoreML encoder path
+                     the engine traits and the pipeline; no ggml
 purr-engine-transcribe  transcribe.cpp (transcribe-cpp, with its own ggml in shared libraries):
                      guarded loading of those libraries, backend and device listing, logging,
                      decoding of any transcribe.cpp model, Silero VAD
 purr-cli, purr-app   composition roots: list the engines (`engines.rs`) and forward the cargo
-                     features cuda, vulkan, metal, coreml to the whisper engine crate,
-                     static-ffmpeg to purr-core, and `transcribe` to add the transcribe.cpp engine;
-                     with `transcribe` on, cuda, vulkan and metal also reach that engine crate
+                     features cuda, vulkan, metal to the engine crate and static-ffmpeg to
+                     purr-core
 ```
 
 ## The engine boundary (`purr_core::engine`)
@@ -56,8 +53,9 @@ engine touch its devices goes through `Inventory::detect` first.
 
 ## Devices across engines
 
-Each engine has its own ggml, so a device's index is a position in one engine's list and a saved
-device (`DeviceKey`: backend, name, occurrence) means the same device to every engine.
+A binary has one engine today, and the hardware model allows several. Each engine has its own
+ggml, so a device's index is a position in one engine's list and a saved device (`DeviceKey`:
+backend, name, occurrence) means the same device to every engine.
 
 - `Engine::availability` says whether the engine's software can be used: `Loaded` (with a version
   and the folder it came from, when it has them) or the typed `EngineUnavailable` (library missing,
@@ -65,13 +63,15 @@ device (`DeviceKey`: backend, name, occurrence) means the same device to every e
 - `accel::engine_report::EngineReport::of(engine)` is one engine's whole report: availability, its
   `Inventory` (build, devices, runtime libraries) and the devices a run can use. `reports(engines,
   expected)` makes one per engine, and one marked `NotBuilt` for each `expected` engine that is not
-  in the list. Only a loaded engine lists devices; asking it is what loads its library.
+  in the list. Only a loaded engine lists devices; asking it is what loads its library. An engine
+  that cannot load still reports its build and the runtime libraries that cannot be opened.
 - `accel::hardware::merge(reports)` is the union that `purr sys` and the Hardware page show: one
   `HardwareDevice` per physical device, with a `Sighting` (engine, the engine's own key and index)
   for every engine that lists it. Two entries are the same device when the backend and name agree
   and, if both report a PCI id, the ids agree, else the position among devices of that name agrees;
   the processor is always one device. A merged key is the first engine's key and is unique in the
-  list. `hardware::backend_status` says a backend runs when any loaded engine runs it.
+  list. `hardware::backend_status` says a backend runs when any loaded engine runs it, and when no
+  engine is loaded answers from what they were built with.
 - The union is for reporting and for the user's order. A run never builds it: `open_on_best_device`
   asks only the engine that runs the model, so the plan, `OpenSpec::devices` and the device indexes
   are that engine's. A device of the saved order that this engine does not list is a skipped step
@@ -149,26 +149,9 @@ advances over the whole window, with a warning in the log. A `Last` window that 
 `Last`, so the rest of the audio is still decoded. Tentative text is decoded once, never again.
 Each failed attempt costs a full encode of its window.
 
-## Whisper in this design
-
-- `limits()`: input `Unbounded` (whisper.cpp's `full()` slides over long audio itself, carrying the
-  previous text within one call) and a 30 s streaming window, because the encoder always sees 30 s.
-- Segments are `Native`; spans come from whisper.cpp's segment timestamps, words from its tokens
-  (`words.rs`).
-- Detection runs `pcm_to_mel` and `lang_detect` on the window, then `full()` in the detected
-  language; this is the same detection `full()` makes itself.
-- Cancel: whisper.cpp's abort callback reads the `CancelToken`. An aborted window of 30 s or less
-  yields no segment; an aborted whole-file decode keeps the segments of the 30 s stretches it
-  finished.
-- Beam search with 5 beams, always. whisper.cpp draws its beam candidates from a random generator
-  kept in the state and seeded once, so each decode runs on a state no earlier decode used (the one
-  made when the model opens serves the first); otherwise tentative decodes would change the text a
-  window commits.
-
 ## transcribe.cpp (`purr-engine-transcribe`)
 
-- The two engines never share a ggml. whisper.cpp's is linked statically into the executable;
-  transcribe.cpp is built by `transcribe-cpp-sys` with its `dynamic-backends` feature: `transcribe.dll`
+- transcribe.cpp is built by `transcribe-cpp-sys` with its `dynamic-backends` feature: `transcribe.dll`
   (`libtranscribe.so`) with `ggml` and `ggml-base` next to it, and each CPU instruction set tier and each GPU
   backend of the cargo features that are on (`vulkan`: `ggml-vulkan`, `cuda`: `ggml-cuda`, `metal`: `ggml-metal`)
   as a loadable module that the library registers at run time. On Windows the executable imports nothing from
@@ -180,30 +163,54 @@ Each failed attempt costs a full encode of its window.
   the system's search, then has transcribe.cpp load its backend modules from that folder. See there for why.
 - `id`, `build_info` and `install_logging` do not touch the library (`install_logging` only records the
   request; the log callback is set right after the library is loaded). `build_info` reports a GPU backend as
-  built when the engine crate's own cargo feature for it is on. `devices` loads the library and lists the
-  devices of transcribe.cpp's own registry, which are not the ones `--device` indexes for a whisper.cpp
-  model. A GPU the other engine also lists is one entry of the hardware union, seen by both. `availability()` is the typed outcome that `purr sys` prints under "Engines".
-- `open` (`placement.rs`) loads the GGUF on the device of the plan candidate: `Backend::Cpu` for the processor,
-  and for a GPU candidate the backend of its kind (`Cuda`, `Rocm`, `Metal`, `Vulkan`) together with exactly the
-  device `Candidate::find_gpu` finds among the engine's own devices (PCI id, else name and position among
-  that name, the match whisper.cpp uses), which transcribe.cpp never replaces by another device. A candidate
-  the engine does not list, or of CoreML or SYCL, is `OpenError::NoDevice`. A load or session setup that fails in
-  a backend is `OpenError::Device` (`AttemptFailure::DeviceInit`), as is a GPU that has too little memory for
-  the model (`AttemptFailure::DeviceOutOfMemory`), so the search goes on along the user's order and the report
-  carries the typed reason; the same out-of-memory on the processor, and any other failure (an unreadable model),
-  stops it with `OpenError::Engine`. The hint `--accel cpu` and `DeviceOrder::cpu_only()` never reach a GPU. A GPU
-  that loads the model but fails later, while decoding, is a `DecodeError`: there is no warm-up decode.
-- `open_speech_detector` loads the same Silero `.bin` the Whisper models use, through transcribe.cpp.
+  built when the engine crate's own cargo feature for it is on, and no CPU instruction set, because the CPU
+  module is picked at run time. `devices` loads the library and lists the devices of transcribe.cpp's registry.
+  `availability()` is the typed outcome that `purr sys` prints under "Engines".
+- `open` (`placement.rs`) loads the model file, GGUF or whisper.cpp's `.bin`, on the device of the plan
+  candidate: `Backend::Cpu` for the processor, and for a GPU candidate the backend of its kind (`Cuda`,
+  `Rocm`, `Metal`, `Vulkan`) together with exactly the device `Candidate::find_gpu` finds among the engine's
+  own devices (PCI id, else name and position among that name), which transcribe.cpp never replaces by
+  another device. A candidate the engine does not list, or of CoreML or SYCL, is `OpenError::NoDevice`. A load
+  or session setup that fails in a backend is `OpenError::Device` (`AttemptFailure::DeviceInit`), as is a GPU
+  that has too little memory for the model (`AttemptFailure::DeviceOutOfMemory`), so the search goes on along
+  the user's order and the report carries the typed reason; the same out-of-memory on the processor, and any
+  other failure (an unreadable model), stops it with `OpenError::Engine`. The hint `--accel cpu` and
+  `DeviceOrder::cpu_only()` never reach a GPU. A GPU that loads the model but fails later, while decoding, is a
+  `DecodeError`: there is no warm-up decode.
+- `open_speech_detector` loads the Silero `.bin` of the manifest, through transcribe.cpp.
 - One decoder (`TranscribeDecoder`) serves every family, driven by what the loaded model says:
   `capabilities().languages` is the list `supports()` reads and the codes a hint goes out in (the
-  library compares the hint with its list as text, so `fr-CH` is sent as `fr`, whatever the model's
-  spelling); `session.limits().effective_max_audio_ms` is the input limit (0: `Unbounded`);
+  library compares the hint with its list as text, so `fr-CH` is sent as `fr` and `jv` as Whisper's
+  `jw`, whatever the model's spelling); `session.limits().effective_max_audio_ms` is the input limit (0: `Unbounded`);
   timestamps are asked for as `Auto`, the finest the model gives, and the kind it returns picks the
   `Segmentation`: words (Parakeet) are `Synthesize`, coarser or none are `Native`. A
   `LanguageRequest::Use` is passed to the library as the hint and a `Detect` reports the language the
-  library names. Which models a hint steers is the profile's `language_hint`, applied before the run
-  by the app and the CLI (`LanguageChoice::for_profile`, `language_arg::check`), so a hint that
-  reaches the decoder is one the model takes.
+  library names, or the model's own when it lists only one. Which models a hint steers is the profile's
+  `language_hint`, applied before the run by the app and the CLI (`LanguageChoice::for_profile`,
+  `language_arg::check`), so a hint that reaches the decoder is one the model takes.
+- Cancel: each decode installs a token of the library on the session and hands it Purr's request through
+  `CancelToken::on_cancel`. The library polls it; a family that checks it only at the start of a run
+  (Parakeet, Qwen3-ASR) finishes the window it is in. An aborted run is `Completion::Cancelled` with the
+  transcript of what it finished.
+- Errors: `InputTooLong`, `InputTooShort` and `OutOfMemory` map to their `DecodeError` arms,
+  everything else to `DecodeError::Engine`. A truncated or repeating output is a `Completion` with
+  the partial transcript the library keeps, not an error.
+
+### Whisper in this design
+
+- Models: whisper.cpp's `ggml-*.bin` files from the `ggerganov/whisper.cpp` repository (F16, Q8_0, Q5_0,
+  Q5_1), loaded by transcribe.cpp as they are.
+- `limits()`: input `Unbounded` (the library slides over long audio itself) and a 30 s streaming window,
+  because the encoder always sees 30 s.
+- Segments are `Native`, with the library's segment times. It gives no word times or token probabilities for
+  Whisper, so the profile says `timing: segment` and `word_scores: false`.
+- Decoding is greedy with Whisper's temperature fallback (`family.rs`): the sampler is seeded, so the same
+  audio gives the same text, and within one run each 30 s window carries the text before into the next.
+  Nothing carries from one run to the next.
+- Language: a multilingual model detects it on the first window of a run and names it without a confidence,
+  so a stream locks on the first window with speech; the language setting is the fix for a wrong first
+  window. An English-only model reports English.
+- Cancel: polled between decode steps. A cancelled run keeps the segments of the 30 s windows it finished.
 
 ### Parakeet in this design
 
@@ -219,13 +226,8 @@ Each failed attempt costs a full encode of its window.
   (`transcribe_detected_language` is empty for Parakeet), so the profile says `language_hint:
   ignored` and `detection: silent`. The app and the CLI drop a hint for it, so none is passed;
   `supports()` reads the model's own list of 25 languages. The stream stays in language detection and chunks carry no language.
-- Cancel: the library checks its abort callback once at the top of each run, and its token cannot be
-  linked to Purr's, so `decode` returns `Cancelled` before it starts when the token is set and cannot
-  stop a run already going. Four threads decode about 17 seconds of audio per second, so a window of
-  30 s takes under two.
-- Errors: `InputTooLong`, `InputTooShort` and `OutOfMemory` map to their `DecodeError` arms,
-  everything else to `DecodeError::Engine`. A truncated or repeating output is a `Completion` with
-  the partial transcript the library keeps, not an error.
+- Cancel: the library checks the request once at the top of each run, so a run already going finishes.
+  Four threads decode about 17 seconds of audio per second, so a window of 30 s takes under two.
 - Models: three GGUF files of `parakeet-tdt-0.6b-v3` (F16, Q8_0, Q4_K_M) from the `handy-computer`
   repository pinned in the manifest, CC BY 4.0. `ModelFamily::attribution` carries who made a
   family and what the downloaded files change; `purr models info` prints it and the app's Licenses
@@ -243,7 +245,7 @@ Each failed attempt costs a full encode of its window.
   language setting is the fix.
 - The output is free text from a language model, so it can stop short (the generation budget) or
   loop. Both come back as `Completion::Truncated` / `Repeating` with the partial text.
-- Cancel is checked once before a run, as for Parakeet.
+- Cancel is checked once per run, as for Parakeet.
 
 ## What the app and the CLI take from the model
 
@@ -290,6 +292,6 @@ the catalog or from the file's first bytes.
    outside the catalog is routed by `EngineId::loading(ModelFormat::of_header(..))`. A model whose
    engine is not in `engines::all()` is `Unavailable` in the app (`ModelInfo::engine_built`) and
    skipped by `find_first_available_model`.
-6. Run the Whisper goldens (`just test-models -p purr-engine-whisper --test real_model_golden`) to
+6. Run the Whisper goldens (`just test-models -p purr-engine-transcribe --test real_model_whisper_golden`) to
    show the shared pipeline did not move. What else to run, and what holds today, is in
    [verification.md](verification.md).

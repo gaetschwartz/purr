@@ -238,7 +238,7 @@ mod tests {
     }
 
     fn reported(devices: Vec<Device>, built: &[CoreBackend]) -> [EngineReport; 1] {
-        [report_of(EngineId::WhisperCpp, devices, built)]
+        [report_of(EngineId::Browser, devices, built)]
     }
 
     fn device(id: i32, description: &str, tpe: DeviceType, backend: CoreBackend) -> Device {
@@ -376,7 +376,7 @@ mod tests {
         };
         let reports = [
             report_of(
-                EngineId::WhisperCpp,
+                EngineId::Browser,
                 vec![radeon(0), cpu_device()],
                 &[CoreBackend::Vulkan, CoreBackend::Cpu],
             ),
@@ -394,8 +394,8 @@ mod tests {
         assert_eq!(
             found,
             [
-                (0, vec![EngineId::WhisperCpp, EngineId::TranscribeCpp]),
-                (0, vec![EngineId::WhisperCpp, EngineId::TranscribeCpp]),
+                (0, vec![EngineId::Browser, EngineId::TranscribeCpp]),
+                (0, vec![EngineId::Browser, EngineId::TranscribeCpp]),
             ]
         );
     }
@@ -407,11 +407,7 @@ mod tests {
             searched: Vec::new(),
         });
         let reports = [
-            report_of(
-                EngineId::WhisperCpp,
-                vec![cpu_device()],
-                &[CoreBackend::Cpu],
-            ),
+            report_of(EngineId::Browser, vec![cpu_device()], &[CoreBackend::Cpu]),
             EngineReport::new(
                 EngineId::TranscribeCpp,
                 unavailable.clone(),
@@ -426,7 +422,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             [
                 (
-                    EngineId::WhisperCpp,
+                    EngineId::Browser,
                     EngineAvailability::Loaded(LoadedEngine {
                         version: None,
                         directory: None
@@ -446,7 +442,9 @@ mod tests {
             device: None,
             attempts: vec![AccelAttempt::new(
                 vulkan.clone(),
-                AttemptOutcome::Failed(AttemptFailure::ContextInit),
+                AttemptOutcome::Failed(AttemptFailure::DeviceInit {
+                    device: "AMD Radeon(TM) Graphics".to_owned(),
+                }),
             )],
         };
         assert_eq!(
@@ -456,7 +454,9 @@ mod tests {
                 device: None,
                 passed_over: vec![PassedOver {
                     key: vulkan,
-                    reason: PassedReason::Failed(AttemptFailure::ContextInit.to_string()),
+                    reason: PassedReason::Failed(
+                        "device AMD Radeon(TM) Graphics failed to initialise".to_owned(),
+                    ),
                 }],
             }
         );

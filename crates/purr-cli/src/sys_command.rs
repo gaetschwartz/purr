@@ -76,16 +76,14 @@ pub fn handle(json: bool) -> CliResult<()> {
     }
     resultln!()?;
 
-    if sys_report::is_union(&reports) {
-        resultln!("{}", "Engines:".heading())?;
-        resultln!()?;
-        for report in &reports {
-            for line in engine_status::lines(report) {
-                resultln!("{line}")?;
-            }
+    resultln!("{}", "Engines:".heading())?;
+    resultln!()?;
+    for report in &reports {
+        for line in engine_status::lines(report) {
+            resultln!("{line}")?;
         }
-        resultln!()?;
     }
+    resultln!()?;
 
     resultln!(
         "{}",

@@ -26,9 +26,7 @@ for dir in "$src"/purr-cli-*; do
       else
         (cd "$dir" && zip -qr "$out/$asset.zip" .)
       fi
-      if [ -e "$dir/transcribe.dll" ]; then
-        unzip -Z1 "$out/$asset.zip" | grep -x transcribe.dll > /dev/null || { echo "$asset.zip lacks transcribe.dll" >&2; exit 1; }
-      fi
+      unzip -Z1 "$out/$asset.zip" | grep -x transcribe.dll > /dev/null || { echo "$asset.zip lacks transcribe.dll" >&2; exit 1; }
       ;;
     *)
       chmod +x "$dir/purr"

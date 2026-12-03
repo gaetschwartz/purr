@@ -51,5 +51,6 @@ fn main() -> ExitCode {
         ));
     }
 
-    purr_delayload::emit::report(purr_delayload::emit::emit_link_args())
+    let desktop = env::var_os("CARGO_FEATURE_DESKTOP").is_some();
+    purr_delayload::emit::report(purr_delayload::emit::emit_link_args(desktop))
 }

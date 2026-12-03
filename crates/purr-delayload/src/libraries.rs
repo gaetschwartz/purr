@@ -15,7 +15,7 @@ pub struct RuntimeLibraries {
     /// Dependencies come before their dependents, so probing in order names the library at fault.
     pub cuda: Vec<String>,
     pub vulkan: Vec<String>,
-    /// The library of the transcribe.cpp engine, which no GPU backend of the other engines needs.
+    /// The library of the transcribe.cpp engine.
     pub transcribe: Vec<String>,
 }
 
@@ -53,13 +53,15 @@ fn library_if(enabled: bool, name: &str) -> Vec<String> {
 }
 
 impl Request {
+    /// The request of the package being built, which does not link the transcribe.cpp engine
+    /// unless its build script says so.
     #[must_use]
     pub fn from_cargo_env() -> Self {
         Self {
             target: LinkTarget::from_cargo_env(),
             cuda: std::env::var_os("CARGO_FEATURE_CUDA").is_some(),
             vulkan: std::env::var_os("CARGO_FEATURE_VULKAN").is_some(),
-            transcribe: std::env::var_os("CARGO_FEATURE_TRANSCRIBE").is_some(),
+            transcribe: false,
             cuda_path: std::env::var_os("CUDA_PATH").map(PathBuf::from),
         }
     }

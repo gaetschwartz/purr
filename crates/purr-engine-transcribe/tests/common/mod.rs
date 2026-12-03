@@ -1,7 +1,9 @@
 #![allow(dead_code, reason = "every test binary uses a part of this module")]
 
 use futures::StreamExt;
-use purr_common::{devices::DeviceOrder, model::engine::EngineId, platform::ChunkKind};
+use purr_common::{
+    devices::DeviceOrder, language::tag::LanguageTag, model::engine::EngineId, platform::ChunkKind,
+};
 use purr_core::{
     AudioStream, ModelManager,
     audio::AudioProcessor,
@@ -30,6 +32,8 @@ const EXCERPT_SECONDS: usize = 60;
 pub enum TranscribeModel {
     Parakeet,
     Qwen3,
+    WhisperBase,
+    WhisperSmall,
 }
 
 impl TranscribeModel {
@@ -37,6 +41,16 @@ impl TranscribeModel {
         match self {
             Self::Parakeet => "parakeet-tdt-0.6b-v3-q4_k_m",
             Self::Qwen3 => "qwen3-asr-0.6b-q8_0",
+            Self::WhisperBase => "base",
+            Self::WhisperSmall => "small",
+        }
+    }
+
+    /// The language part of the golden names of a run that was asked for no language.
+    const fn unasked_golden_language(self) -> Option<&'static str> {
+        match self {
+            Self::Parakeet | Self::Qwen3 => None,
+            Self::WhisperBase | Self::WhisperSmall => Some("auto"),
         }
     }
 
@@ -44,6 +58,8 @@ impl TranscribeModel {
         match self {
             Self::Parakeet => "parakeet",
             Self::Qwen3 => "qwen3",
+            Self::WhisperBase => "whisper-base",
+            Self::WhisperSmall => "whisper-small",
         }
     }
 }
@@ -54,6 +70,7 @@ pub enum Sample {
     Mm1,
     /// The first minute of a13.mp3
     A13Excerpt,
+    A13,
 }
 
 impl Sample {
@@ -62,6 +79,7 @@ impl Sample {
             Self::Jfk => "jfk",
             Self::Mm1 => "mm1",
             Self::A13Excerpt => "a13",
+            Self::A13 => "a13-full",
         }
     }
 }
@@ -103,7 +121,7 @@ impl fmt::Display for MissingModel {
         match self {
             Self::Transcribe { id, dir } => write!(
                 f,
-                "the `{id}` model is missing or incomplete in {}: run `purr models download {id}` (built with `--features transcribe`) or `just download-test-models`",
+                "the `{id}` model is missing or incomplete in {}: run `purr models download {id}` or `just download-test-models`",
                 dir.display()
             ),
             Self::VoiceActivity { dir } => write!(
@@ -151,7 +169,7 @@ pub async fn load(sample: Sample) -> TestResult<Vec<f32>> {
     let file = match sample {
         Sample::Jfk => "jfk.wav",
         Sample::Mm1 => "mm1.wav",
-        Sample::A13Excerpt => "a13.mp3",
+        Sample::A13Excerpt | Sample::A13 => "a13.mp3",
     };
     let mut samples = AudioProcessor::load_audio(
         Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -213,20 +231,52 @@ async fn whole_run(model: &Path, config: RunConfig, samples: &[f32]) -> TestResu
     })
 }
 
-fn golden_path(model: TranscribeModel, sample: Sample, mode: Mode) -> PathBuf {
+fn golden_path(
+    model: TranscribeModel,
+    sample: Sample,
+    mode: Mode,
+    language: Option<&str>,
+) -> PathBuf {
+    let suffix = language.map(|language| format!("-{language}"));
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/golden")
         .join(format!(
-            "{}-{}-{}.json",
+            "{}-{}-{}{}.json",
             model.slug(),
             sample.slug(),
-            mode.slug()
+            mode.slug(),
+            suffix.unwrap_or_default()
         ))
 }
 
 /// The text of the golden recorded for the whole-source run of `sample`.
 pub fn golden_whole_text(model: TranscribeModel, sample: Sample) -> TestResult<String> {
-    Ok(Recording::read(&golden_path(model, sample, Mode::Whole))?.text)
+    let path = golden_path(model, sample, Mode::Whole, model.unasked_golden_language());
+    Ok(Recording::read(&path)?.text)
+}
+
+/// What the pipeline produces from `sample`, with the spoken language found unless `language`
+/// names it.
+async fn record(
+    model: TranscribeModel,
+    sample: Sample,
+    mode: Mode,
+    language: Option<&LanguageTag>,
+) -> TestResult<Recording> {
+    let model_path = model_path(model).await?;
+    let samples = load(sample).await?;
+    let config = run_config()
+        .with_opt_language(language.cloned())
+        .with_tentative(TentativeText::Decoded)
+        .with_word_timestamps(true);
+    match mode {
+        Mode::Stream => {
+            let vad = vad_model().await?;
+            stream_run(&model_path, config.with_vad_model(Some(vad)), &samples).await
+        }
+        Mode::StreamWithoutVad => stream_run(&model_path, config, &samples).await,
+        Mode::Whole => whole_run(&model_path, config, &samples).await,
+    }
 }
 
 /// Runs the pipeline over `sample` and compares the words it produces with the recorded golden,
@@ -238,21 +288,27 @@ pub async fn assert_golden(
     mode: Mode,
     max_word_error_rate: f64,
 ) -> TestResult {
-    let model_path = model_path(model).await?;
-    let samples = load(sample).await?;
-    let config = run_config()
-        .with_tentative(TentativeText::Decoded)
-        .with_word_timestamps(true);
-    let recorded = match mode {
-        Mode::Stream => {
-            let vad = vad_model().await?;
-            stream_run(&model_path, config.with_vad_model(Some(vad)), &samples).await?
-        }
-        Mode::StreamWithoutVad => stream_run(&model_path, config, &samples).await?,
-        Mode::Whole => whole_run(&model_path, config, &samples).await?,
-    };
+    let recorded = record(model, sample, mode, None).await?;
     purr_golden::check(
-        &golden_path(model, sample, mode),
+        &golden_path(model, sample, mode, None),
+        &recorded,
+        max_word_error_rate,
+    )?;
+    Ok(())
+}
+
+/// [`assert_golden`] for a model whose goldens are named by the language asked for.
+pub async fn assert_golden_in(
+    model: TranscribeModel,
+    sample: Sample,
+    mode: Mode,
+    language: Option<&LanguageTag>,
+    max_word_error_rate: f64,
+) -> TestResult {
+    let recorded = record(model, sample, mode, language).await?;
+    let asked = language.map_or("auto", LanguageTag::as_str);
+    purr_golden::check(
+        &golden_path(model, sample, mode, Some(asked)),
         &recorded,
         max_word_error_rate,
     )?;

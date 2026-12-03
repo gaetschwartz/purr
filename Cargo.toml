@@ -4,7 +4,6 @@ members = [
   "crates/purr-common",
   "crates/purr-core",
   "crates/purr-delayload",
-  "crates/purr-engine-whisper",
   'crates/purr-app',
   "crates/purr-wasm",
   "crates/purr-test-utils",

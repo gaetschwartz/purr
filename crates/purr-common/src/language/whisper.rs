@@ -1,4 +1,4 @@
-//! How Whisper spells languages, in whisper.cpp and in the browser's Whisper alike.
+//! How Whisper spells languages, in its `.bin` files and in the browser's Whisper alike.
 
 use super::tag::LanguageTag;
 
