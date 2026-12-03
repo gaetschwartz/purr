@@ -64,7 +64,7 @@ if ($PSCmdlet.ParameterSetName -ne 'Check') {
         $Source = Join-Path $outDirs[0] 'bin'
     }
     elseif ($PSCmdlet.ParameterSetName -eq 'BuildDirectory') {
-        $bins = @(Get-ChildItem -Path (Join-Path $BuildDirectory 'build\transcribe-cpp-sys-*\out\bin') -Directory -ErrorAction SilentlyContinue |
+        $bins = @(Get-ChildItem -Path (Join-Path $BuildDirectory 'build\transcribe-cpp-sys\*\out\bin') -Directory -ErrorAction SilentlyContinue |
             Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'transcribe.dll') })
         if ($bins.Count -ne 1) { Fail "$BuildDirectory holds $($bins.Count) transcribe-cpp-sys builds with transcribe.dll, expected 1" }
         $Source = $bins[0].FullName

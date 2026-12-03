@@ -7,8 +7,8 @@ if [ "$#" -ne 1 ] || [ ! -d "$1" ]; then
 fi
 target="$1"
 
-# a fresh .fingerprint makes cargo replay build/<package>-<hash>/output without running the script,
-# so both directories go together
+# the whole package folder: cargo replays the output of a build script whose fingerprint it still
+# holds without running it
 count=0
 total=0
 while IFS= read -r -d '' directory; do
@@ -18,13 +18,11 @@ while IFS= read -r -d '' directory; do
   count=$((count + 1))
   total=$((total + kib))
 done < <(
-  find "$target" -mindepth 3 -maxdepth 5 -type d \
-    \( -path '*/build/transcribe-cpp-sys-*' -o -path '*/.fingerprint/transcribe-cpp-sys-*' \) \
-    -prune -print0
+  find "$target" -mindepth 3 -maxdepth 5 -type d -path '*/build/transcribe-cpp-sys' -prune -print0
 )
 
 if [ "$count" -eq 0 ]; then
-  echo "no transcribe-cpp-sys build or fingerprint directory under $target"
+  echo "no transcribe-cpp-sys build directory under $target"
 else
   echo "removed $count directories, $((total / 1024)) MiB uncompressed"
 fi
