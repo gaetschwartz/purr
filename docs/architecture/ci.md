@@ -82,7 +82,7 @@ The vcpkg and dx keys are exact, so they never pile up. The Rust keys change wit
 
 ### Rust cache families
 
-A family is the set of Rust entries that differ only by the two trailing hashes. Each one holds one entry at steady state. Sizes are as listed by `gh cache list` (GiB). The times are a job without and with its cache. The sizes and times were measured while the binaries also linked whisper.cpp's ggml; they have not been measured since.
+A family is the set of Rust entries that differ only by the two trailing hashes. Each one holds one entry at steady state. Sizes are as listed by `gh cache list` (GiB). The times are a job without and with its cache. The sizes and times were measured while the binaries also linked whisper.cpp's ggml; they have not been measured since. With transcribe.cpp 0.5.2 and a cold ggml, `cli (linux, cuda)` and `desktop (linux, all)` ran past two hours (2026-12-03), so the Linux CLI and desktop jobs have a limit of four.
 
 | Job | Family size | Without / with cache |
 |---|---|---|
