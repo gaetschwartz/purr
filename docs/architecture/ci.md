@@ -243,7 +243,7 @@ The Homebrew formula installs the macOS archive with `libexec.install Dir["*"]` 
 
 ### What the GPU modules cost the jobs
 
-- `ggml (windows)` compiles the CUDA and the Vulkan modules, and `cli (windows, cuda-vulkan)` links them. Measured on the 32-thread development machine with the Visual Studio generator, `transcribe-cpp-sys` with `cuda` took 16 minutes, with `vulkan` a few minutes. The runner has 4 cores and the job builds with Ninja; a cold run has not been timed there.
+- `ggml (windows)` compiles the CUDA and the Vulkan modules, and `cli (windows, cuda-vulkan)` links them. Measured on the 32-thread development machine with the Visual Studio generator, `transcribe-cpp-sys` with `cuda` took 16 minutes, with `vulkan` a few minutes. The runner has 4 cores and the job builds with Ninja. Cold, on a branch where nothing is saved, the compile step took 111 minutes in one run and had reached step 474 of 819 after 165 minutes in another (2026-12-03): the CUDA kernels in the middle of the build took 88 and 139 minutes.
 - `ggml-cuda.dll` is 148 MB. With `PURR_SPLIT_CUDA_RUNTIME: "true"` (the setting) it ships in the runtime pack with the cuBLAS libraries, not in the Windows CLI zip or the portable zip; with `"false"` it would ship in both.
 
 ### Windows packaging

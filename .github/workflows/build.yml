@@ -583,7 +583,7 @@ jobs:
   ggml-windows:
     name: ggml (windows)
     runs-on: windows-2025-vs2026
-    timeout-minutes: 180
+    timeout-minutes: 240
     permissions:
       contents: read
       actions: write
@@ -617,7 +617,7 @@ jobs:
           enabled: ${{ env.PURR_COMPILER_CACHE }}
           base-dir: ${{ env.CARGO_TARGET_DIR }}
       - name: Compile ggml
-        timeout-minutes: 165
+        timeout-minutes: 220
         run: |
           cargo build -vv --release -p purr-ggml --features transcribe-cpp-sys/cuda,transcribe-cpp-sys/vulkan
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -634,7 +634,7 @@ jobs:
     name: cli (windows, ${{ matrix.backend == 'none' && 'cpu' || matrix.label || matrix.backend }})
     needs: [ffmpeg-windows, ggml-windows]
     runs-on: windows-2025-vs2026
-    timeout-minutes: 180
+    timeout-minutes: 270
     permissions:
       contents: read
       actions: write
@@ -684,7 +684,7 @@ jobs:
           enabled: ${{ env.PURR_COMPILER_CACHE }}
           base-dir: ${{ env.CARGO_TARGET_DIR }}
       - name: Build the CLI
-        timeout-minutes: 140
+        timeout-minutes: 230
         run: |
           cargo build -vv -p purr-cli --release --features static-ffmpeg${{ matrix.backend != 'none' && format(',{0}', matrix.backend) || '' }} --message-format=json-render-diagnostics > "$env:RUNNER_TEMP\cargo-messages.jsonl"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -752,7 +752,7 @@ jobs:
     name: desktop (windows, cuda-vulkan)
     needs: [ffmpeg-windows, ggml-windows]
     runs-on: windows-2025-vs2026
-    timeout-minutes: 180
+    timeout-minutes: 270
     permissions:
       contents: read
       actions: write
