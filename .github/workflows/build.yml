@@ -548,7 +548,10 @@ jobs:
           mkdir -p "$app/Contents/Frameworks"
           find "$lib_dir" -maxdepth 1 \( -type f -o -type l \) -exec cp -P {} "$app/Contents/Frameworks/" \;
           executable="$app/Contents/MacOS/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")"
-          install_name_tool -add_rpath @executable_path/../Frameworks "$executable"
+          load_commands="$(otool -l "$executable")"
+          # install_name_tool refuses an rpath the executable already has
+          grep -qF 'path @executable_path/../Frameworks (' <<< "$load_commands" \
+            || install_name_tool -add_rpath @executable_path/../Frameworks "$executable"
           codesign --force --deep --sign - "$app"
           codesign --verify --deep "$app"
           test -n "$(find "$app/Contents/Frameworks" -name 'libggml-metal*')" \
