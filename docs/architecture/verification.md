@@ -119,6 +119,28 @@ the CPU, three on the GPU) of `processing_time`, in seconds.
 
 The one cell where transcribe.cpp is slower is the loop described below.
 
+### Where the difference comes from
+
+Most of it is how Purr ran whisper.cpp, not the library. The 5f57250 engine was rebuilt with `/O2` and switches added
+for the measurement, and the settings changed one on top of the other: the language given (`-l en`), so that Purr no
+longer encodes the window once to detect the language and again to transcribe it; flash attention on (whisper.cpp
+defaults to it, whisper-rs to off); greedy decoding in place of 5 beams. Whole-source runs (`--no-stream`),
+`processing_time` in seconds, median after a discarded first run, CPU clips jfk (11 s), Vulkan clips the first 60 s of
+a13.
+
+| Setting | base CPU | small CPU | turbo CPU | base Vulkan | small Vulkan | turbo Vulkan |
+|---|---:|---:|---:|---:|---:|---:|
+| whisper.cpp as Purr ran it | 1.04 | 3.10 | 13.35 | 1.16 | 1.61 | 2.13 |
+| + language given | 0.66 | 1.82 | 7.02 | 1.19 | 1.54 | 1.82 |
+| + flash attention | 0.65 | 1.81 | 7.26 | 1.23 | 1.35 | 1.39 |
+| + greedy | 0.54 | 1.59 | 6.95 | 0.43 | 0.63 | 0.82 |
+| transcribe.cpp 0.5.2, language given | 0.31 | 0.90 | 3.37 | 0.46 | 0.62 | 1.04 |
+| transcribe.cpp 0.5.2, language detected | 0.33 | 0.99 | 3.49 | 0.44 | 0.62 | 1.06 |
+
+With the same settings the two are level on Vulkan (whisper.cpp ahead on `large-v3-turbo`), and transcribe.cpp is about
+2x faster on the CPU. That CPU remainder was not broken down. transcribe.cpp detects the language from the encoder
+output of the first window, so detection costs it little.
+
 Text:
 
 - jfk: the same words from both engines for every model, in both modes, on both devices.
