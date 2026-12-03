@@ -29,7 +29,7 @@ and by hand), **CI** (a workflow step, only a runner proves it), **manual** (som
 | Delay-load, libraries present | the same scripts, executable next to the staged DLLs | **Verified** 2026-12-03: loaded, version 0.5.2 |
 | Delay-load, libraries broken | manual, on a copy of the staged folder | **Verified** 2026-11-14, `purr sys --json` exits 0 each time: a text file named `transcribe.dll` gives `library_unloadable`; `ggml.dll` removed gives `library_unloadable`; all `ggml-cpu-*.dll` removed gives `no_backend` |
 | CUDA runtime pack from a runtime folder | manual: the staged folder without `ggml-cuda.dll` and cuBLAS, with those files in a folder named by `PURR_RUNTIME_DIR`, `CUDA_PATH` unset and `PATH` reduced | **Verified** 2026-12-03: without the folder CUDA reports the missing cuBLAS; with it the CUDA device is listed and Whisper base runs on it |
-| Model catalog, download, verification, engine routing of files outside the catalog | unit: `purr-core/src/model/registry/tests.rs`, `tests/model_manager_test.rs`, `tests/model_download_test.rs`; CI `test (linux)` | **Verified** 2026-12-03: `cargo nextest run --workspace` on Windows, 1502 passed, 23 skipped. Quantized Whisper files (`q5_0`, `q5_1`, `q8_0`) NOT run through the engine |
+| Model catalog, download, verification, engine routing of files outside the catalog | unit: `purr-core/src/model/registry/tests.rs`, `tests/model_manager_test.rs`, `tests/model_download_test.rs`; CI `test (linux)` | **Verified** 2026-12-03: `cargo nextest run --workspace` on Windows, 1502 passed, 23 skipped. Quantized and English-only Whisper files **verified** 2026-12-03: `tiny.en-q5_1` and `tiny-q8_0` give the jfk sentence on the CPU, Vulkan and CUDA, streaming and whole, and `tiny.en-q5_1` refuses `-l fr`. `q5_0` files (`medium`, `large`) NOT run |
 | UI states (greyed-out models of an engine that is not built, device rows, engine notes in Settings, start plan) | unit: `purr-app` `model_catalog`, `transcribe`, `views/settings` tests; manual | Unit tests **verified** 2026-12-03. Rendering in the app: NOT verified (no app, browser or screenshot run) |
 | wasm builds (`purr-wasm`, `purr-app` web) | CI job `web` (`dx bundle --web`); `just test-wasm` | NOT verified here |
 | CLI real-model tests | model-gated: `real_model_cli_*` in `purr-cli` | **Verified** 2026-12-03 on the CPU, all pass |
@@ -211,7 +211,7 @@ Each of these needs something this machine cannot give; the exact check is in
 4. Metal on an M1 Mac: the build and run commands are in [Metal on an M1 Mac](#metal-on-an-m1-mac-not-run-here).
 5. CUDA and Vulkan on Linux.
 6. Whether the Windows jobs fit their time budgets, and whether ccache serves `transcribe-cpp-sys`.
-7. Quantized Whisper files, and the Whisper goldens on macOS.
+7. `q5_0` Whisper files, and the Whisper goldens on macOS.
 8. A Windows machine without the Visual C++ Redistributable, where nothing can be transcribed.
 
 ## GPU through transcribe.cpp (2026-11-16)
