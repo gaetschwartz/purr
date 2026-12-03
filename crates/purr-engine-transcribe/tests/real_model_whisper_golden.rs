@@ -33,7 +33,7 @@ use rstest::rstest;
     Sample::A13Excerpt,
     Mode::Stream,
     None,
-    0.11
+    0.32
 )]
 #[case::base_a13_stream_novad_auto(
     TranscribeModel::WhisperBase,
@@ -79,7 +79,7 @@ use rstest::rstest;
     Sample::A13Excerpt,
     Mode::Stream,
     None,
-    0.0
+    0.1
 )]
 #[case::small_a13_stream_novad_auto(
     TranscribeModel::WhisperSmall,

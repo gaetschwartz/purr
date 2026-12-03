@@ -3,7 +3,7 @@ name = "purr-ggml"
 version.workspace = true
 edition = "2024"
 publish = false
-description = "Depends on the sys crates that compile ggml, so each copy can be built alone"
+description = "Depends on the sys crate that compiles ggml, so it can be built alone"
 
 [lints]
 workspace = true
