@@ -13,7 +13,7 @@ What `dumpbin /dependents` reports for the release `purr.exe` (`cuda,vulkan`), a
   and 11. The C and C++ runtime of the executable is linked statically (`crt-static` in
   `.cargo/config.toml`, the `x64-windows-static` vcpkg triplet for FFmpeg), so the executable does not
   import the Visual C++ Redistributable (`VCRUNTIME140*.dll`, `MSVCP140*.dll`); the transcribe.cpp
-  libraries do, see [transcribe.cpp](#transcribecpp). The cuBLAS libraries only import `KERNEL32.dll`.
+  libraries do, and the packages carry it for them, see [transcribe.cpp](#transcribecpp). The cuBLAS libraries only import `KERNEL32.dll`.
 - Delay-loaded: `transcribe.dll`, `cublas64_13.dll` and `vulkan-1.dll`. `cublasLt64_13.dll` is pulled in by cuBLAS.
 - Not imported: `nvcuda.dll` (the static CUDA runtime opens the driver itself on first use) and
   `cudart64_13.dll` (linked statically).
@@ -109,9 +109,12 @@ backend, so it is not in `AccelBackend` or `detect_missing`. Its ggml is built b
   the first two on a copy of the executable alone and on one with the libraries.
 - The libraries are built with the dynamic C and C++ runtime (`/MD`, `transcribe-cpp-sys` does not follow
   `crt-static`), so they import `VCRUNTIME140.dll`, `VCRUNTIME140_1.dll` and `MSVCP140.dll`. The
-  executable still does not. Without the Visual C++ Redistributable the engine reports itself as not loadable
-  and nothing can be transcribed; a package can put app-local copies of those DLLs next to `transcribe.dll`,
-  which none does today.
+  executable still does not. Windows does not come with those DLLs, so every Windows package carries app-local
+  copies next to `transcribe.dll` (about 0.7 MB), which `scripts/stage-transcribe-runtime.ps1` takes from the
+  installed Visual Studio (`VC\Redist\MSVC\<version>\x64\Microsoft.VC*.CRT`). Windows Update does not service
+  these copies; a new release does. The script fails when a library imports a C or C++ runtime DLL it does not
+  ship. A build that is not packaged this way needs the Visual C++ Redistributable installed, and without it the
+  engine reports itself as not loadable.
 - Linux and macOS have no delay-load: the binary lists `libtranscribe.so` (`libtranscribe.dylib`) as needed,
   so it must sit in `lib` next to the binary (the `$ORIGIN/lib` rpath that the Linux jobs set) or on
   the library path, together with the `libggml*` libraries and backend modules of the same folder. The
@@ -181,7 +184,8 @@ leave those DLLs out and the pack is the only place they ship.
   executable in the target directory: on Windows `transcribe.dll`, `ggml.dll`, `ggml-base.dll` and
   `ggml-cpu-<tier>.dll` for each instruction set tier (`x64`, `sse42`, `sandybridge`, `haswell`, `skylakex`,
   `cannonlake`, `cascadelake`, `icelake`, `alderlake`), twelve files and about 12 MB, which is about 4.5 MB in a zip, and one module per GPU backend of the build, see
-  [GPU backend modules](#gpu-backend-modules-of-transcribecpp).
+  [GPU backend modules](#gpu-backend-modules-of-transcribecpp). `msvcp140.dll`, `vcruntime140.dll` and
+  `vcruntime140_1.dll` go with them.
   All sit in one folder next to `purr.exe` (or in a `runtime` folder, or the per-user one).
   `scripts/stage-transcribe-runtime.ps1` is the one place that lists them; it copies by name from the `out\bin` of the
   `transcribe-cpp-sys` build (not from the profile folder, where the build script only copies them when it runs),
@@ -191,7 +195,7 @@ leave those DLLs out and the pack is the only place they ship.
 - Windows CLI zip: the build job stages the libraries into the artifact folder, and the release scripts zip that
   folder whole (the CUDA split only leaves out the cuBLAS and cudart libraries).
 - NSIS installer: `dx bundle` does not list DLLs. `[bundle] resources` in `Dioxus.toml` names the
-  thirteen files under `dist-runtime/`, which the desktop job fills with the staging script between two `dx bundle`
+  sixteen files under `dist-runtime/`, which the desktop job fills with the staging script between two `dx bundle`
   runs; the NSIS template installs each resource next to `purr-app.exe`. Not run on a runner: see
   [ci.md](ci.md#windows-packaging). The portable archive is staged the same way.
 - Debian package: ships the transcribe.cpp libraries and the CUDA runtime under `/usr/lib/purr-desktop`, which is on the binary's rpath.

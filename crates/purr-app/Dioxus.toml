@@ -26,6 +26,9 @@ resources = [
   "dist-runtime/ggml-cpu-cascadelake.dll",
   "dist-runtime/ggml-cpu-icelake.dll",
   "dist-runtime/ggml-cpu-alderlake.dll",
+  "dist-runtime/msvcp140.dll",
+  "dist-runtime/vcruntime140.dll",
+  "dist-runtime/vcruntime140_1.dll",
 ]
 
 

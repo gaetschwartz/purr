@@ -39,6 +39,9 @@ $OptionalBackends = @('cuda')
 
 $Libraries = @($Core) + @($Backends | Sort-Object -Unique | ForEach-Object { $BackendModules[$_] })
 
+# transcribe.cpp is built with the dynamic C++ runtime, which Windows does not come with
+$VcRuntime = @('msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll')
+
 function Test-Owned([string]$name) {
     return $name -like 'transcribe*.dll' -or $name -like 'ggml*.dll'
 }
@@ -53,6 +56,38 @@ function Test-Optional([string]$name) {
         if ($BackendModules[$backend] -contains $name) { return $true }
     }
     return $false
+}
+
+function Find-VisualStudioItem([string[]]$query) {
+    $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+    $found = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 @query |
+        Select-Object -First 1
+    if (-not $found) { Fail "vswhere found nothing for $($query -join ' ')" }
+    return $found
+}
+
+function Find-VcRuntimeDirectory {
+    $redist = Join-Path (Find-VisualStudioItem '-property', 'installationPath') 'VC\Redist\MSVC'
+    $versions = Get-ChildItem -LiteralPath $redist -Directory | Where-Object { $_.Name -as [version] } |
+        Sort-Object { [version]$_.Name } -Descending
+    foreach ($version in $versions) {
+        $crt = Get-Item -Path (Join-Path $version.FullName 'x64\Microsoft.VC*.CRT') -ErrorAction SilentlyContinue |
+            Select-Object -First 1
+        if ($crt) { return $crt.FullName }
+    }
+    Fail "$redist holds no redistributable x64 C++ runtime"
+}
+
+function Assert-VcRuntimeCovers([string[]]$files) {
+    $dumpbin = Find-VisualStudioItem '-find', 'VC\Tools\MSVC\**\bin\Hostx64\x64\dumpbin.exe'
+    foreach ($file in $files) {
+        $report = & $dumpbin /nologo /dependents $file
+        if ($LASTEXITCODE -ne 0) { Fail "dumpbin failed on $file" }
+        $unshipped = @($report |
+            ForEach-Object { if ($_ -match '^\s+((vcruntime|msvcp|vcomp|concrt|vccorlib)\w*\.dll)\s*$') { $Matches[1] } } |
+            Where-Object { $VcRuntime -notcontains $_ })
+        if ($unshipped.Count -gt 0) { Fail "$file imports $($unshipped -join ', '), which this script does not ship" }
+    }
 }
 
 if ($PSCmdlet.ParameterSetName -ne 'Check') {
@@ -78,6 +113,9 @@ if ($PSCmdlet.ParameterSetName -ne 'Check') {
         Fail "$Source holds transcribe.cpp libraries that are not in the list of this script for the backends '$($Backends -join ',')': $($unlisted.Name -join ', ')"
     }
 
+    Assert-VcRuntimeCovers @($Libraries | ForEach-Object { Join-Path $Source $_ })
+    $vcRuntimeDirectory = Find-VcRuntimeDirectory
+
     $destinations = @($Destination)
     if ($OptionalDestination) { $destinations += $OptionalDestination }
     foreach ($directory in $destinations) {
@@ -87,14 +125,19 @@ if ($PSCmdlet.ParameterSetName -ne 'Check') {
         }
     }
 
+    $copies = @($Libraries | ForEach-Object {
+            $target = if ($OptionalDestination -and (Test-Optional $_)) { $OptionalDestination } else { $Destination }
+            @{ From = Join-Path $Source $_; To = $target }
+        })
+    $copies += @($VcRuntime | ForEach-Object { @{ From = Join-Path $vcRuntimeDirectory $_; To = $Destination } })
     $total = 0
-    foreach ($name in $Libraries) {
-        $target = if ($OptionalDestination -and (Test-Optional $name)) { $OptionalDestination } else { $Destination }
-        $item = Copy-Item -LiteralPath (Join-Path $Source $name) -Destination $target -PassThru
+    foreach ($copy in $copies) {
+        $item = Copy-Item -LiteralPath $copy.From -Destination $copy.To -PassThru
         $total += $item.Length
-        Write-Host ('{0,-28} {1,12:N0} bytes -> {2}' -f $name, $item.Length, $target)
+        Write-Host ('{0,-28} {1,12:N0} bytes -> {2}' -f $item.Name, $item.Length, $copy.To)
     }
-    Write-Host ('{0,-28} {1,12:N0} bytes in {2} files' -f 'total', $total, $Libraries.Count)
+    Write-Host ('{0,-28} {1,12:N0} bytes in {2} files' -f 'total', $total, $copies.Count)
+    Write-Host "C++ runtime taken from $vcRuntimeDirectory"
     exit 0
 }
 
@@ -115,8 +158,8 @@ else {
     Fail "$Check does not exist"
 }
 
-$missing = @($Libraries | Where-Object { $present -notcontains $_ })
+$missing = @(@($Libraries) + $VcRuntime | Where-Object { $present -notcontains $_ })
 $unlisted = @($present | Where-Object { (Test-Owned $_) -and ($Libraries -notcontains $_) })
 if ($missing.Count -gt 0) { Fail "$Check lacks $($missing -join ', ')" }
 if ($unlisted.Count -gt 0) { Fail "$Check holds transcribe.cpp libraries that are not in the list for the backends '$($Backends -join ',')': $($unlisted -join ', ')" }
-Write-Host "$Check holds the $($Libraries.Count) transcribe.cpp libraries of the backends '$($Backends -join ',')' and no other"
+Write-Host "$Check holds the C++ runtime, the $($Libraries.Count) transcribe.cpp libraries of the backends '$($Backends -join ',')' and no other of them"

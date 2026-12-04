@@ -205,14 +205,15 @@ The CUDA module was 148 MB with 0.4.2. Compressed sizes were not measured for 0.
 Each of these needs something this machine cannot give; the exact check is in
 [ci.md](ci.md#what-is-not-validated).
 
-1. Run `build.yml` and `ci.yml` as workflows: no step has run with the single engine.
-2. The Windows installer and portable archive: the second `dx bundle` and the `_staging` check.
-3. The Linux `.deb` and AppImage, the macOS app and disk image, and a macOS `purr sys --json` run.
-4. Metal on an M1 Mac: the build and run commands are in [Metal on an M1 Mac](#metal-on-an-m1-mac-not-run-here).
-5. CUDA and Vulkan on Linux.
-6. Whether the Windows jobs fit their time budgets, and whether ccache serves `transcribe-cpp-sys`.
-7. `q5_0` Whisper files, and the Whisper goldens on macOS.
-8. A Windows machine without the Visual C++ Redistributable, where nothing can be transcribed.
+1. Installing and running the Windows installer and portable archive, the Linux `.deb` and the macOS disk image.
+2. The Linux AppImage: the check in its `build.yml` step fails because it holds none of the backend modules, and the
+   step may fail without failing the run.
+3. Metal on an M1 Mac: the build and run commands are in [Metal on an M1 Mac](#metal-on-an-m1-mac-not-run-here).
+4. CUDA and Vulkan on Linux.
+5. Whether ccache serves `transcribe-cpp-sys` across the Windows jobs.
+6. `q5_0` Whisper files, and the Whisper goldens on macOS.
+7. A Windows machine without the Visual C++ Redistributable: here a staged package loaded `msvcp140.dll`,
+   `vcruntime140.dll` and `vcruntime140_1.dll` from its own folder, on a machine that also has the redistributable.
 
 ## GPU through transcribe.cpp (2026-11-16)
 
